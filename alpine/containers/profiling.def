@@ -6,7 +6,10 @@ From: mambaorg/micromamba:2.0.5
     export MAMBA_ROOT_PREFIX=/opt/micromamba
     # Candidate recipe: solve/build on Alpine-compatible x86_64 Linux, validate versions.
     /bin/micromamba create -y -p /opt/bb -c conda-forge -c bioconda --strict-channel-priority \
-        python=3.10 metaphlan=4.1.1 humann=3.9 bowtie2=2.5.0 diamond pigz gzip bzip2 coreutils procps-ng gawk
+        python=3.12 metaphlan=4.1.1 humann=3.9 bowtie2=2.5.0 diamond pigz gzip bzip2 coreutils procps-ng gawk
+    # Bioconda HUMAnN 3.9 has shipped packages under Python 3.12 even
+    # when its solver metadata permits other Python versions. Fail early.
+    /opt/bb/bin/python -I -c 'import sys, pathlib, humann.humann, metaphlan.metaphlan; assert sys.version_info[:2] == (3, 12), sys.version; root = pathlib.Path("/opt/bb/lib/python3.12/site-packages"); print("Python:", sys.version, flush=True); modules = (humann.humann, metaphlan.metaphlan); [print(m.__name__, m.__file__, flush=True) for m in modules]; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(root) for m in modules), "Profiling packages must reside in the Python 3.12 environment"'
     # HUMAnN 3.9 can ship bundled aligners that clobber dependency files.
     # Install the authoritative aligners in a separate prefix and expose only
     # their commands, without shadowing the profiling environment's Python.
@@ -56,6 +59,8 @@ VERIFY_EOF
     export PATH=/opt/bb-aligner-bin:/opt/bb/bin:$PATH
     /opt/bb-aligner-bin/verify-aligners
     python --version
+    # Repeat imports after package-cache cleanup and image assembly.
+    /opt/bb/bin/python -I -c 'import sys, pathlib, humann.humann, metaphlan.metaphlan; assert sys.version_info[:2] == (3, 12), sys.version; root = pathlib.Path("/opt/bb/lib/python3.12/site-packages"); modules = (humann.humann, metaphlan.metaphlan); [print(m.__name__, m.__file__, flush=True) for m in modules]; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(root) for m in modules), "Profiling packages must reside in the Python 3.12 environment"'
     command -v ps
     ps --version
     metaphlan --version

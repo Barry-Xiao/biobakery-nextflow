@@ -67,3 +67,17 @@ it. An image built from the original Update 003 lacks the new verifier and
 must not be used with this revised smoke configuration. The subsequent toy FASTQ
 will test actual index construction, mapping, and translated search; the
 current validation is a software and executable identity check only.
+
+## Python compatibility (Update 004)
+
+Use Python 3.12 in `/opt/bb` for HUMAnN 3.9 and MetaPhlAn 4.1.1.
+The Update 003 revised build selected the Bioconda HUMAnN `py312` package
+while requesting Python 3.10; the launcher was present but its import failed.
+A matching issue and the developer's recommendation to use Python 3.12 are
+reported at https://forum.biobakery.org/t/humann-installs-for-python-3-12-in-a-python-3-13-environment/8383.
+Check both imports using the absolute Python interpreter in isolated mode
+right after installation and again in the assembled image, confirming the
+modules are under `/opt/bb/lib/python3.12/site-packages`. No copying or
+PYTHONPATH workaround is used. The existing aligner isolation, checksums and
+CLI checks are unchanged. The Python 3.12 solve and final image still require
+validation on Alpine.
