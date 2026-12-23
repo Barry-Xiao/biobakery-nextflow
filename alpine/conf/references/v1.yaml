@@ -3,8 +3,8 @@
   "reference_version": "v1",
   "build_enabled": false,
   "build_blockers": [
-    "Confirm all archive layouts, HTTPS availability and source checksums or explicitly approve first-verified SHA256 for sources lacking independent published checksums before enabling real preparation in 006B.",
-    "Implement and validate the component builders and software compatibility checks on Alpine."
+    "006B-1: acquire and audit the exact source bytes on Alpine; review SHA256 candidates, especially sources without independently published checksums, and pin accepted hashes before enabling v1.",
+    "006B-2: implement and validate component extraction, host index building, functional checks and publication on Alpine."
   ],
   "software": {
     "python": "3.12.16",
@@ -108,7 +108,7 @@
           "checksum_url": "https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/bowtie2_indexes/mpa_vJun23_CHOCOPhlAnSGB_202403_bt2.md5",
           "checksum_name": "mpa_vJun23_CHOCOPhlAnSGB_202403_bt2.md5",
           "checksum_entry": "mpa_vJun23_CHOCOPhlAnSGB_202403_bt2.tar",
-          "note": "Carried from prior prototype; re-fetch official checksum before enabling."
+          "note": "Official checksum independently re-read 2026-12-23: https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/bowtie2_indexes/"
         }
       ],
       "validation_checks": [
@@ -150,7 +150,9 @@
         {
           "name": "uniref90_annotated_v201901b_full.tar.gz",
           "url": "https://huttenhower.sph.harvard.edu/humann_data/uniprot/uniref_annotated/uniref90_annotated_v201901b_full.tar.gz",
-          "verification": "pending_sha256"
+          "verification": "pending_sha256",
+          "audit_md5": "da9359b6f09ff8ae49f01d0e4cf7281e",
+          "audit_md5_evidence": "https://forum.biobakery.org/t/error-for-running-humann3-with-demo-and-upgrade-database/3215 (developer Lauren McIver, 2022-02-28; same archive filename)"
         }
       ],
       "validation_checks": [
@@ -171,7 +173,9 @@
         {
           "name": "full_mapping_v201901b.tar.gz",
           "url": "https://huttenhower.sph.harvard.edu/humann_data/full_mapping_v201901b.tar.gz",
-          "verification": "pending_sha256"
+          "verification": "pending_sha256",
+          "audit_md5": "ac2a21ebb2b4f10f656b015fe5d07d93",
+          "audit_md5_evidence": "https://forum.biobakery.org/t/error-for-running-humann3-with-demo-and-upgrade-database/3215 (developer Lauren McIver, 2022-02-28; same archive filename)"
         }
       ],
       "validation_checks": [
@@ -181,9 +185,11 @@
     }
   },
   "source_notes": [
-    "HUMAnN v3.9 source lists HTTP URLs; HTTPS equivalents are proposed, not tested on Alpine.",
-    "The MetaPhlAn metadata MD5 was independently re-read; index MD5 from the earlier prototype needs reconfirmation.",
-    "NCBI assembly accession versions confirmed; checksum manifests must be retrieved and validated.",
-    "Required archive layouts are candidate assertions from the prototype, not yet verified on real data."
+    "HUMAnN v3.9 official source lists these versioned HTTP URLs; HTTPS equivalents must pass Alpine preflight.",
+    "Both MetaPhlAn MD5 values independently re-read from official server on 2026-12-23.",
+    "Developer-published MD5s for the exact UniRef90 and utility mapping archive names are audit requirements; do not use the older v296 ChocoPhlAn MD5 for v201901_v31.",
+    "NCBI assembly accession versions confirmed; checksum manifests must be retrieved and verified.",
+    "PhiX and ChocoPhlAn v201901_v31 have no independently verified expected hash at this checkpoint. Candidate SHA256 is not independent authentication. Review before enabling v1.",
+    "Archive layout requirements remain candidate assertions until actual source audit."
   ]
 }

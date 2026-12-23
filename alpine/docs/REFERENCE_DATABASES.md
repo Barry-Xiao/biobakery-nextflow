@@ -1,6 +1,101 @@
-# Reference databases on Alpine — Update 006A
+# Reference databases on Alpine — Update 006A / 006B-1
 
-## Scope and status
+## 006B-1: source audit before production preparation
+
+006A passed on Alpine according to the user. 006B is being staged: 006B-1
+checks the source bytes and real archive layout before 006B-2 builds and
+publishes indexes. This is intentionally not a production preparation workflow.
+`build_enabled: false` remains in v1, so no audit can create `v1/DATABASE_READY`.
+The analysis launcher and SIF are untouched. Do not run the standalone prototype.
+
+New independently checked evidence (2026-12-23): both MetaPhlAn archive MD5s
+are in the official server's [metadata directory](https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/)
+and [Bowtie2 directory](https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/bowtie2_indexes/).
+The [bioBakery developer response of 2022-02-28](https://forum.biobakery.org/t/error-for-running-humann3-with-demo-and-upgrade-database/3215)
+publishes MD5 `da9359b6f09ff8ae49f01d0e4cf7281e` for the exact UniRef90 archive
+and `ac2a21ebb2b4f10f656b015fe5d07d93` for the exact full mapping archive.
+Its ChocoPhlAn checksum refers to the older **v296** archive, not our v201901_v31
+archive; do not reuse it. The candidate lock records the two additional MD5s as
+`audit_md5` checks, not as finalized production source hashes. Both NCBI human
+assembly MD5 sidecars are fetched from the versioned RefSeq directories.
+ChocoPhlAn v201901_v31 and PhiX remain without independently confirmed expected
+hashes. The audit reports observed SHA256, which needs explicit scientific
+review and acceptance before pinning. A first-observed digest is not independent
+authentication. A matching MD5 is a corruption/version check, not a signature.
+
+### Run on Alpine, not on the personal computer
+
+Keep the existing `alpine/site.env`. Set `DB_ROOT` and `DB_VERSION=v1` there,
+using the verified @-free alias, and ensure `RUN_ROOT` is also an @-free
+absolute path outside the repository and database release. If site.env has not
+yet been created, copy `alpine/conf/site.env.example` to it and edit the relevant
+settings. No legacy per-tool database locations are needed for this audit.
+Use the same logical alias when entering the repository; do not canonicalize
+with `readlink -f`. The launch script reads the site settings and submits a
+controller job. Nextflow 25.10.2 submits the five component jobs through Slurm.
+Only reports are published into Nextflow's run directory; large files are kept
+under DB_ROOT, not staged into Nextflow work or copied into Git.
+
+First run the small preflight (HEAD for large files; GET for checksum manifests
+and PhiX; all HTTPS, no TLS bypass):
+
+```bash
+module load slurm/alpine
+bash alpine/bin/run_reference_audit.sh probe
+```
+
+Look in the printed run directory for `controller-*.out`, `controller-*.err`,
+`nextflow.log` and `summary.json`. A successful probe prints
+`REFERENCE_SOURCE_PROBE_PASSED`. A failed HEAD does not necessarily mean a
+file is unavailable; inspect the actual server response rather than change URLs
+or disable certificate checks. The probe does not download large archives,
+create the candidate cache, or publish a release. HEAD success is not a content
+or checksum validation of an archive.
+
+After a successful probe and confirmation of available scratch quota, run:
+
+```bash
+bash alpine/bin/run_reference_audit.sh audit
+```
+
+This explicitly starts large downloads, with two simultaneous Slurm tasks at
+most, 2 CPUs/8 GB per job, up to 48 hours per audit task (initial estimates),
+and a 7-day controller. Audit validates the published checksums where available,
+records SHA256 and MD5, streams tar inventories without extracting, validates
+outer gzip CRC, checks required names and rules, and checks human FASTA counts
+and sizes and exact PhiX accession/length. It does not load pickles, validate
+every pangenome's inner gzip stream or inspect actual indexes yet. Source
+archives are retained outside v1 in `$DB_ROOT/.v1-source-audit/<component>/sources/`.
+Each component has a stable lock, identity and `audit.json` report. On rerun,
+completed audited files are rehashed and checked without downloading them again;
+missing/corrupted completed candidates stop. An interrupted checksum-protected
+source may resume with curl byte ranges, then must pass its expected digest.
+If an unpinned source is interrupted, the script deliberately refuses to append
+to the existing nonempty `.part`; inspect and relocate only that partial file
+before retrying. No implicit deletion or certificate bypass. An unrecognized
+cache or changed candidate identity requires manual inspection. A source audit
+is not production validation. It never seals a release or enables the v1 lock.
+
+Return the small `summary.json` (or paste it if file transfer is unavailable)
+from the successful audit; do not transfer the archives. 006B-2 will review
+those actual byte hashes/layouts, implement approved source adoption into the
+manager's staged bundles (reusing rather than re-downloading the audited
+archives), use the validated profiling SIF for index construction and functional
+checks, and only then finalize v1. Adoption is not implemented by 006B-1; keep
+the candidate files. Current download sources and candidate archive layouts may
+still fail on Alpine. If so, send the first failing task's `.command.err`,
+`.command.log`, and controller output, not just the final Nextflow error.
+The original production manager, SIF and analysis launcher are unchanged.
+
+### Local validation of 006B-1
+
+14 source-audit tests passed with mocked downloads and tiny archives. No network
+or production source bytes were accessed by these tests. Actual Nextflow/Slurm
+execution and server availability remain to be verified on Alpine; Nextflow
+was not installed in the development container and GitHub could not be resolved
+from it. These limitations are why the next Alpine command is the small probe.
+
+## Scope and status (006A foundation)
 
 006A implements the persistent database state/validation foundation, **not** the
 Nextflow download/index tasks or automatic launcher integration. All production
