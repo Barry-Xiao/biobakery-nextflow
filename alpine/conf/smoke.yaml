@@ -17,15 +17,15 @@ metaphlan_index: mpa_vJun23_CHOCOPhlAnSGB_202403
 metaphlan_analysis_type: rel_ab
 metaphlan_options: >-
   --offline
-  --bowtie2_exe /opt/bb-aligner-bin/bowtie2
-  --bowtie2_build /opt/bb-aligner-bin/bowtie2-build
+  --bowtie2_exe /opt/bb/bin/bowtie2
+  --bowtie2_build /opt/bb/bin/bowtie2-build
 metaphlan_read_min_len: 70
 # Upstream label, not a software version: actual installed binary must be 3.9.
 humann_version: humann_v37
 # HUMAnN 3.9 expects directories rather than executable paths.
 humann_options: >-
-  --bowtie2 /opt/bb-aligner-bin
-  --diamond /opt/bb-aligner-bin
+  --bowtie2 /opt/bb/bin
+  --diamond /opt/bb/bin
 humann_bypass_prescreen: false
 humann_bypass_nucleotide_search: false
 humann_save_unaligned_reads: false

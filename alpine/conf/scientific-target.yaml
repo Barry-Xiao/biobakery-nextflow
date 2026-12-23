@@ -31,16 +31,18 @@ host_screen:
   retain_contaminant_reads: false
   retain_clean_pairs_and_orphans: true
 profiling_executables:
-  bowtie2_version: '2.5.0'
-  aligner_prefix: /opt/bb-aligners
-  wrapper_dir: /opt/bb-aligner-bin
+  bowtie2_version: '2.5.5'
+  aligner_prefix: /opt/bb
+  humann_installation: official_source_dependency_bypass
+  python_version: '3.12.16'
+  package_lock: validated_diagnostic_explicit_manifest
   clean_container_environment: true
   verify_per_task: true
-  diamond_version: resolve_then_lock_and_record
+  diamond_version: '2.2.9'
 metaphlan:
   version: '4.1.1'
-  bowtie2_exe: /opt/bb-aligner-bin/bowtie2
-  bowtie2_build: /opt/bb-aligner-bin/bowtie2-build
+  bowtie2_exe: /opt/bb/bin/bowtie2
+  bowtie2_build: /opt/bb/bin/bowtie2-build
   index: mpa_vJun23_CHOCOPhlAnSGB_202403
   analysis_type: rel_ab_w_read_stats
   unclassified_estimation: true
@@ -51,8 +53,8 @@ metaphlan:
   bacteria_only: {ranks: [phylum, class, order, family, genus, species], counts: estimated, renormalize: true}
 humann:
   version: '3.9'
-  bowtie2_directory: /opt/bb-aligner-bin
-  diamond_directory: /opt/bb-aligner-bin
+  bowtie2_directory: /opt/bb/bin
+  diamond_directory: /opt/bb/bin
   nucleotide_database: full_chocophlan.v201901_v31
   protein_database: uniref90_annotated_v201901b_full
   input: all_cleaned_reads

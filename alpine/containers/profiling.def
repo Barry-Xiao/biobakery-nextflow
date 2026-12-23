@@ -1,72 +1,134 @@
 Bootstrap: docker
 From: mambaorg/micromamba:2.0.5
 
+# Build via alpine/bin/build_profiling.sh; inputs staged in its build directory.
+%files
+    conda-explicit.txt /opt/bb-conda-explicit.txt
+    humann-3.9.tar.gz /opt/humann-3.9.tar.gz
+
 %post
     set -eu
     export MAMBA_ROOT_PREFIX=/opt/micromamba
-    # Candidate recipe: solve/build on Alpine-compatible x86_64 Linux, validate versions.
-    /bin/micromamba create -y -p /opt/bb -c conda-forge -c bioconda --strict-channel-priority \
-        python=3.12 metaphlan=4.1.1 humann=3.9 bowtie2=2.5.0 diamond pigz gzip bzip2 coreutils procps-ng gawk
-    # Bioconda HUMAnN 3.9 has shipped packages under Python 3.12 even
-    # when its solver metadata permits other Python versions. Fail early.
-    /opt/bb/bin/python -I -c 'import sys, pathlib, humann.humann, metaphlan.metaphlan; assert sys.version_info[:2] == (3, 12), sys.version; root = pathlib.Path("/opt/bb/lib/python3.12/site-packages"); print("Python:", sys.version, flush=True); modules = (humann.humann, metaphlan.metaphlan); [print(m.__name__, m.__file__, flush=True) for m in modules]; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(root) for m in modules), "Profiling packages must reside in the Python 3.12 environment"'
-    # HUMAnN 3.9 can ship bundled aligners that clobber dependency files.
-    # Install the authoritative aligners in a separate prefix and expose only
-    # their commands, without shadowing the profiling environment's Python.
-    /bin/micromamba create -y -p /opt/bb-aligners -c conda-forge -c bioconda --strict-channel-priority \
-        bowtie2=2.5.0 diamond
-    mkdir -p /opt/bb-aligner-bin
-    for tool in bowtie2 bowtie2-align-l bowtie2-align-s bowtie2-build bowtie2-build-l bowtie2-build-s bowtie2-inspect bowtie2-inspect-l bowtie2-inspect-s diamond; do
-        test -x "/opt/bb-aligners/bin/$tool"
-        printf '#!/bin/sh\nexport PATH=/opt/bb-aligners/bin:$PATH\nexec /opt/bb-aligners/bin/%s "$@"\n' "$tool" > "/opt/bb-aligner-bin/$tool"
-        chmod 755 "/opt/bb-aligner-bin/$tool"
-    done
-    # The manifest covers both the selected executables and their dispatchers.
-    # It is generated after all package installation is complete.
-    export PATH=/opt/bb-aligner-bin:/opt/bb/bin:$PATH
-    for tool in bowtie2 bowtie2-align-l bowtie2-align-s bowtie2-build bowtie2-build-l bowtie2-build-s bowtie2-inspect bowtie2-inspect-l bowtie2-inspect-s diamond; do
-        sha256sum "/opt/bb-aligners/bin/$tool" "/opt/bb-aligner-bin/$tool"
-    done > /opt/bb-aligners.sha256
-    cat > /opt/bb-aligner-bin/verify-aligners <<'VERIFY_EOF'
+    export CONDA_PKGS_DIRS=/opt/micromamba/pkgs
+    export PYTHONNOUSERSITE=1
+    unset PYTHONPATH PYTHONHOME
+    mkdir -p "$CONDA_PKGS_DIRS/cache"
+    probe=$(mktemp "$CONDA_PKGS_DIRS/cache/write-test.XXXXXX")
+    rm "$probe"
+    /bin/micromamba --no-rc info
+    /bin/micromamba --no-rc config list --sources
+    # An explicit lock contains URLs and hashes; no channel solve is needed.
+    grep -qx '@EXPLICIT' /opt/bb-conda-explicit.txt
+    /bin/micromamba --no-rc create -y -p /opt/bb --file /opt/bb-conda-explicit.txt
+    export PATH=/opt/bb/bin:/usr/bin:/bin
+    export CONDA_PREFIX=/opt/bb
+    perl -MConfig -e 'print "PASS: Perl Config loaded; prefix=$Config{prefix}\n"'
+    python --version
+    metaphlan --version
+    bowtie2 --version
+    diamond version
+    glpsol --version
+    # Check that the actual installed Conda records agree with the input lock.
+    /bin/micromamba --no-rc env export -p /opt/bb --explicit > /opt/bb-conda-installed.txt
+    python -I - <<'PY'
+from pathlib import Path
+
+def urls(path):
+    return sorted(s.strip() for s in Path(path).read_text().splitlines()
+                  if s.strip() and not s.startswith(('#', '@')))
+assert urls('/opt/bb-conda-explicit.txt') == urls('/opt/bb-conda-installed.txt'), 'Installed Conda lock differs from diagnostic lock'
+print('PASS: installed Conda package URLs and hashes match diagnostic lock')
+PY
+    # Same source distribution and installation command as the successful v3 test.
+    printf '%s  %s\n' d018ddbbe45f5e3e11080620b4ae5f1737ba213d2c8cecdc8237859f853b2287 /opt/humann-3.9.tar.gz | sha256sum -c -
+    (cd /opt/bb/bin; sha256sum bowtie2* diamond glpsol) > /opt/bb-aligners-before.sha256
+    mkdir -p /opt/bb-source-build
+    tar -xzf /opt/humann-3.9.tar.gz -C /opt/bb-source-build
+    (cd /opt/bb-source-build/humann-3.9; python setup.py install --bypass-dependencies-install --single-version-externally-managed --record /opt/bb-humann-installed-files.txt)
+    (cd /opt/bb/bin; sha256sum bowtie2* diamond glpsol) > /opt/bb-aligners.sha256
+    diff -u /opt/bb-aligners-before.sha256 /opt/bb-aligners.sha256
+    echo 'PASS: aligner and GLPK checksums unchanged'
+    python -m pip freeze > /opt/bb-pip-freeze.txt
+    # No separate prefix or aligner-dispatch wrappers. Check every installed
+    # Bowtie2 helper, including version-specific binaries in Bowtie2 2.5.5.
+    cat > /opt/bb/bin/verify-aligners <<'VERIFY_EOF'
 #!/bin/sh
 set -eu
 fail() { echo "ERROR: profiling aligner validation: $*" >&2; exit 65; }
-for tool in bowtie2 bowtie2-align-l bowtie2-align-s bowtie2-build bowtie2-build-l bowtie2-build-s bowtie2-inspect bowtie2-inspect-l bowtie2-inspect-s diamond; do
-    test -x "/opt/bb-aligners/bin/$tool" || fail "missing aligner $tool"
-    test "$(command -v "$tool")" = "/opt/bb-aligner-bin/$tool" || fail "unexpected PATH resolution for $tool"
-done
-for tool in python python3 metaphlan humann; do
+for tool in python python3 perl metaphlan humann bowtie2 bowtie2-build bowtie2-inspect diamond glpsol; do
     test "$(command -v "$tool")" = "/opt/bb/bin/$tool" || fail "unexpected PATH resolution for $tool"
 done
-sha256sum -c --status /opt/bb-aligners.sha256 || fail "aligner checksum mismatch"
-bt_version=$(/opt/bb-aligner-bin/bowtie2 --version) || fail "Bowtie2 failed"
-printf '%s\n' "$bt_version" | grep -Eq 'version 2\.5\.0([^0-9]|$)' || fail "unexpected Bowtie2 version"
-diamond_version=$(/opt/bb-aligner-bin/diamond version) || fail "DIAMOND failed"
+(cd /opt/bb/bin; sha256sum -c --status /opt/bb-aligners.sha256) || fail "aligner checksum mismatch"
+bt_version=$(/opt/bb/bin/bowtie2 --version) || fail "Bowtie2 failed"
+printf '%s\n' "$bt_version" | grep -Eq 'version 2\.5\.5([^0-9]|$)' || fail "unexpected Bowtie2 version"
+diamond_version=$(/opt/bb/bin/diamond version) || fail "DIAMOND failed"
+printf '%s\n' "$diamond_version" | grep -Eq 'version 2\.2\.9([^0-9]|$)' || fail "unexpected DIAMOND version"
 printf '%s\n' 'Verified profiling aligners:' "$bt_version" "$diamond_version" >&2
 VERIFY_EOF
-    chmod 755 /opt/bb-aligner-bin/verify-aligners
-    /bin/micromamba env export -p /opt/bb --explicit > /opt/bb-conda-explicit.txt
-    /bin/micromamba env export -p /opt/bb-aligners --explicit > /opt/bb-aligners-conda-explicit.txt
-    grep -qx '@EXPLICIT' /opt/bb-conda-explicit.txt
-    grep -qx '@EXPLICIT' /opt/bb-aligners-conda-explicit.txt
-    /bin/micromamba clean --all --yes
+    chmod 755 /opt/bb/bin/verify-aligners
+    /opt/bb/bin/verify-aligners
+    rm -rf /opt/bb-source-build /opt/humann-3.9.tar.gz
+    /bin/micromamba --no-rc clean --all --yes
 
 %environment
-    export PATH=/opt/bb-aligner-bin:/opt/bb/bin:$PATH
+    export PATH=/opt/bb/bin:/usr/bin:/bin
+    export CONDA_PREFIX=/opt/bb
+    export PYTHONNOUSERSITE=1
+    unset PYTHONPATH PYTHONHOME
 
 %test
     set -eu
-    export PATH=/opt/bb-aligner-bin:/opt/bb/bin:$PATH
-    /opt/bb-aligner-bin/verify-aligners
-    python --version
-    # Repeat imports after package-cache cleanup and image assembly.
-    /opt/bb/bin/python -I -c 'import sys, pathlib, humann.humann, metaphlan.metaphlan; assert sys.version_info[:2] == (3, 12), sys.version; root = pathlib.Path("/opt/bb/lib/python3.12/site-packages"); modules = (humann.humann, metaphlan.metaphlan); [print(m.__name__, m.__file__, flush=True) for m in modules]; assert all(pathlib.Path(m.__file__).resolve().is_relative_to(root) for m in modules), "Profiling packages must reside in the Python 3.12 environment"'
-    command -v ps
+    export PATH=/opt/bb/bin:/usr/bin:/bin
+    export CONDA_PREFIX=/opt/bb
+    export PYTHONNOUSERSITE=1
+    unset PYTHONPATH PYTHONHOME
+    /opt/bb/bin/verify-aligners
+    perl -MConfig -e 'print "PASS: Perl Config loaded; prefix=$Config{prefix}\n"'
+    python -I - <<'PY'
+import sys
+from pathlib import Path
+import humann, metaphlan
+from humann import config
+assert sys.version_info[:3] == (3, 12, 16), sys.version
+root = Path('/opt/bb/lib/python3.12/site-packages')
+for module in (humann, metaphlan):
+    path = Path(module.__file__).resolve()
+    assert path.is_relative_to(root), path
+    print(module.__name__, path)
+minpath = Path(humann.__file__).parent / 'quantify' / config.minpath_script
+assert minpath.is_file(), minpath
+print('MinPath entry script:', minpath)
+PY
     ps --version
     metaphlan --version
     humann --version
-    bowtie2 --version
-    diamond version
     command -v merge_metaphlan_tables.py
     command -v humann_join_tables
     command -v humann_renorm_table
+    command -v humann_regroup_table
+    # Repeat actual alignment tests after image assembly/cache cleanup.
+    work=$(mktemp -d /tmp/bb-align-test.XXXXXX)
+    trap 'rm -rf "$work"' EXIT
+    cd "$work"
+    python -I - <<'PY'
+from pathlib import Path
+import random
+r = random.Random(17)
+s = ''.join(r.choices('ACGT', k=500))
+Path('toy-ref.fa').write_text('>toy\n'+s+'\n')
+Path('toy-read.fa').write_text('>read\n'+s[100:250]+'\n')
+p = ''.join(r.choices('ACDEFGHIKLMNPQRSTVWY', k=100))
+Path('toy-protein.fa').write_text('>protein\n'+p+'\n')
+# Deterministic coding sequence for a translated-search check.
+codons = dict(zip('ACDEFGHIKLMNPQRSTVWY', 'GCT TGT GAT GAA TTT GGT CAT ATT AAA CTG ATG AAT CCT CAA CGT TCT ACT GTT TGG TAT'.split()))
+Path('toy-coding.fa').write_text('>coding\n'+''.join(codons[aa] for aa in p)+'\n')
+PY
+    bowtie2-build toy-ref.fa toy-index > bowtie2-build.log 2>&1 || { cat bowtie2-build.log; exit 1; }
+    bowtie2 -f -x toy-index -U toy-read.fa -S toy.sam > bowtie2.log 2>&1 || { cat bowtie2.log; exit 1; }
+    awk '!/^@/ && $3 == "toy" {ok=1} END {exit !ok}' toy.sam
+    diamond makedb --in toy-protein.fa --db toy-protein > diamond-build.log 2>&1 || { cat diamond-build.log; exit 1; }
+    diamond blastp --db toy-protein --query toy-protein.fa --out toy-diamond.tsv --threads 2 > diamond.log 2>&1 || { cat diamond.log; exit 1; }
+    test -s toy-diamond.tsv
+    diamond blastx --db toy-protein --query toy-coding.fa --out toy-translated.tsv --threads 2 > diamond-blastx.log 2>&1 || { cat diamond-blastx.log; exit 1; }
+    awk '$1 == "coding" && $2 == "protein" {ok=1} END {exit !ok}' toy-translated.tsv
+    echo 'PASS: Bowtie2 and DIAMOND blastp/blastx toy alignments'
