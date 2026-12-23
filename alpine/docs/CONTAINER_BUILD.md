@@ -31,3 +31,39 @@ Next, verify the exact reference databases (or locate existing copies), then
 configure `alpine/site.env` from the example. Run the host-depleted toy smoke
 workflow only after reference checks. The scientific target is not implemented
 by this build. No production samples should be submitted through `--smoke`.
+
+## Aligner selection and validation (Update 003 revised)
+
+HUMAnN 3.9's packaged aligners can collide with Conda-managed files in
+`/opt/bb/bin`. Authoritative Bowtie2 2.5.0 and DIAMOND are installed in
+`/opt/bb-aligners/bin` and exposed via wrappers in `/opt/bb-aligner-bin`.
+The wrappers invoke absolute paths and prefer the aligner prefix for any
+child helper processes. The primary Python environment remains `/opt/bb`.
+
+`smoke.yaml` specifies the MetaPhlAn executable paths and HUMAnN aligner
+search directories explicitly. The Alpine profile passes `--cleanenv` to
+Apptainer and runs `/opt/bb-aligner-bin/verify-aligners` before both profiling
+tasks via the existing upstream `task.ext.reference_check` prelude. The
+controller runs the same check before submission. Unexpected PATH resolution,
+missing files, checksum differences, or Bowtie2 version mismatch fail the task.
+
+On successful build, retain the two explicit package exports, the actual tool
+versions, the SIF checksum, and the `*.sif.aligners.sha256` manifest. DIAMOND
+is solver-resolved, not version-pinned before the first build; its binary hash
+and actual version are recorded. The installed CLI help is checked for the
+requested aligner options. No biological alignment has been tested yet.
+
+Manual inspection (on an allocated compute node, using the image path above):
+
+```bash
+apptainer exec --cleanenv "$image" /opt/bb-aligner-bin/verify-aligners
+apptainer exec --cleanenv "$image" bash -c 'type -a bowtie2 diamond; command -v python'
+apptainer exec --cleanenv "$image" /opt/bb-aligner-bin/bowtie2 --version
+apptainer exec --cleanenv "$image" /opt/bb-aligner-bin/diamond version
+```
+
+Use a new image filename if an earlier successful image exists; do not overwrite
+it. An image built from the original Update 003 lacks the new verifier and
+must not be used with this revised smoke configuration. The subsequent toy FASTQ
+will test actual index construction, mapping, and translated search; the
+current validation is a software and executable identity check only.

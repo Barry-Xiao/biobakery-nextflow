@@ -7,13 +7,55 @@ From: mambaorg/micromamba:2.0.5
     # Candidate recipe: solve/build on Alpine-compatible x86_64 Linux, validate versions.
     /bin/micromamba create -y -p /opt/bb -c conda-forge -c bioconda --strict-channel-priority \
         python=3.10 metaphlan=4.1.1 humann=3.9 bowtie2=2.5.0 diamond pigz gzip bzip2 coreutils procps-ng gawk
-    /bin/micromamba list -p /opt/bb --explicit > /opt/bb-conda-explicit.txt
+    # HUMAnN 3.9 can ship bundled aligners that clobber dependency files.
+    # Install the authoritative aligners in a separate prefix and expose only
+    # their commands, without shadowing the profiling environment's Python.
+    /bin/micromamba create -y -p /opt/bb-aligners -c conda-forge -c bioconda --strict-channel-priority \
+        bowtie2=2.5.0 diamond
+    mkdir -p /opt/bb-aligner-bin
+    for tool in bowtie2 bowtie2-align-l bowtie2-align-s bowtie2-build bowtie2-build-l bowtie2-build-s bowtie2-inspect bowtie2-inspect-l bowtie2-inspect-s diamond; do
+        test -x "/opt/bb-aligners/bin/$tool"
+        printf '#!/bin/sh\nexport PATH=/opt/bb-aligners/bin:$PATH\nexec /opt/bb-aligners/bin/%s "$@"\n' "$tool" > "/opt/bb-aligner-bin/$tool"
+        chmod 755 "/opt/bb-aligner-bin/$tool"
+    done
+    # The manifest covers both the selected executables and their dispatchers.
+    # It is generated after all package installation is complete.
+    export PATH=/opt/bb-aligner-bin:/opt/bb/bin:$PATH
+    for tool in bowtie2 bowtie2-align-l bowtie2-align-s bowtie2-build bowtie2-build-l bowtie2-build-s bowtie2-inspect bowtie2-inspect-l bowtie2-inspect-s diamond; do
+        sha256sum "/opt/bb-aligners/bin/$tool" "/opt/bb-aligner-bin/$tool"
+    done > /opt/bb-aligners.sha256
+    cat > /opt/bb-aligner-bin/verify-aligners <<'VERIFY_EOF'
+#!/bin/sh
+set -eu
+fail() { echo "ERROR: profiling aligner validation: $*" >&2; exit 65; }
+for tool in bowtie2 bowtie2-align-l bowtie2-align-s bowtie2-build bowtie2-build-l bowtie2-build-s bowtie2-inspect bowtie2-inspect-l bowtie2-inspect-s diamond; do
+    test -x "/opt/bb-aligners/bin/$tool" || fail "missing aligner $tool"
+    test "$(command -v "$tool")" = "/opt/bb-aligner-bin/$tool" || fail "unexpected PATH resolution for $tool"
+done
+for tool in python python3 metaphlan humann; do
+    test "$(command -v "$tool")" = "/opt/bb/bin/$tool" || fail "unexpected PATH resolution for $tool"
+done
+sha256sum -c --status /opt/bb-aligners.sha256 || fail "aligner checksum mismatch"
+bt_version=$(/opt/bb-aligner-bin/bowtie2 --version) || fail "Bowtie2 failed"
+printf '%s\n' "$bt_version" | grep -Eq 'version 2\.5\.0([^0-9]|$)' || fail "unexpected Bowtie2 version"
+diamond_version=$(/opt/bb-aligner-bin/diamond version) || fail "DIAMOND failed"
+printf '%s\n' 'Verified profiling aligners:' "$bt_version" "$diamond_version" >&2
+VERIFY_EOF
+    chmod 755 /opt/bb-aligner-bin/verify-aligners
+    /bin/micromamba env export -p /opt/bb --explicit > /opt/bb-conda-explicit.txt
+    /bin/micromamba env export -p /opt/bb-aligners --explicit > /opt/bb-aligners-conda-explicit.txt
+    grep -qx '@EXPLICIT' /opt/bb-conda-explicit.txt
+    grep -qx '@EXPLICIT' /opt/bb-aligners-conda-explicit.txt
     /bin/micromamba clean --all --yes
 
 %environment
-    export PATH=/opt/bb/bin:$PATH
+    export PATH=/opt/bb-aligner-bin:/opt/bb/bin:$PATH
 
 %test
+    set -eu
+    export PATH=/opt/bb-aligner-bin:/opt/bb/bin:$PATH
+    /opt/bb-aligner-bin/verify-aligners
+    python --version
     command -v ps
     ps --version
     metaphlan --version
