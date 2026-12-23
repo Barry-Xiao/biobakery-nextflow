@@ -2,9 +2,11 @@ Bootstrap: docker
 From: mambaorg/micromamba:2.0.5
 
 %post
+    set -eu
+    export MAMBA_ROOT_PREFIX=/opt/micromamba
     # Candidate recipe: solve/build on Alpine-compatible x86_64 Linux, validate versions.
     /bin/micromamba create -y -p /opt/bb -c conda-forge -c bioconda --strict-channel-priority \
-        python=3.10 metaphlan=4.1.1 humann=3.9 bowtie2 diamond pigz bzip2 coreutils procps
+        python=3.10 metaphlan=4.1.1 humann=3.9 bowtie2=2.5.0 diamond pigz gzip bzip2 coreutils procps gawk
     /bin/micromamba list -p /opt/bb --explicit > /opt/bb-conda-explicit.txt
     /bin/micromamba clean --all --yes
 
@@ -16,3 +18,6 @@ From: mambaorg/micromamba:2.0.5
     humann --version
     bowtie2 --version
     diamond version
+    command -v merge_metaphlan_tables.py
+    command -v humann_join_tables
+    command -v humann_renorm_table

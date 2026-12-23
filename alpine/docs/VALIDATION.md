@@ -3,14 +3,15 @@
 1. Inspect `alpine/upstream.commit` and upstream `main.nf`, `conf/params.config`,
    `conf/base.config`, `subworkflows/functional_profiling.nf`, and the MGX QC modules.
    Verify the exact process selectors and schema against that checkout. Do not
-   upgrade upstream mid-study. Nextflow candidate 25.10.4 needs verification.
+   upgrade upstream mid-study. Nextflow 25.10.2, Java 23.0.2 and Apptainer 1.4.5-3.el8 were verified on Alpine.
 2. On a compute node, test Apptainer bind permissions and versions. Build or supply
    the profiling SIF. The candidate definition has not been solved/built here;
    save SIF SHA256 and explicit conda package list. Confirm the three HUMAnN
    databases are the agreed generation and mapping files are discoverable by
    HUMAnN 3 utilities. Verify the marker index and all expected index components.
-3. Test that a controller Slurm job can submit and monitor child jobs. Check local
-   policy with CURC if this fails; Persistence1 is the documented alternative.
+3. Short nested Slurm test passed (child job 38228431, node c3cpu-e2-u7).
+   Long-duration production controller and concurrency remain untested.
+   See `alpine/docs/CONTAINER_BUILD.md` for the next stage.
 4. Use a small already dehosted, non-sensitive real metagenome subset (not random
    DNA) for baseline upstream `--smoke`. The baseline deliberately uses rel_ab,
    bypasses QC and disables regrouping. Upstream may still generate relab outputs;

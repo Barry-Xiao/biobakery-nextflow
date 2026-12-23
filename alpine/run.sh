@@ -11,7 +11,6 @@ set -a; source "$here/site.env"; set +a
 [[ "$SLURM_ACCOUNT" != CHANGE_ME && "$RUN_ROOT" = /* ]] || exit 1
 python3 "$here/bin/check_sheet.py" "$sheet"
 for p in "$PROFILE_SIF" "$METAPHLAN_DB" "$CHOCO_DB" "$UNIREF_DB" "$UTILITY_DB"; do [[ -e "$p" ]] || { echo "Missing $p" >&2; exit 1; }; done
-command -v "$NEXTFLOW_BIN" >/dev/null
 command -v sbatch >/dev/null
 # Use manifest content hash to isolate datasets. File identity within Nextflow still matters.
 key=$(sha256sum "$sheet" | cut -c1-16)

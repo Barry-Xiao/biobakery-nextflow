@@ -15,6 +15,7 @@ metaphlan_version: metaphlan_v3
 metaphlan_index: mpa_vJun23_CHOCOPhlAnSGB_202403
 # HUMAnN 3 expects relative abundance as the last column.
 metaphlan_analysis_type: rel_ab
+metaphlan_options: "--offline"
 metaphlan_read_min_len: 70
 # Upstream label, not a software version: actual installed binary must be 3.9.
 humann_version: humann_v37
