@@ -1,0 +1,27 @@
+# UPSTREAM BASELINE ONLY. Supply already host-depleted, non-sensitive reads.
+# Do not use this profile on raw study data.
+workflow: mgx
+run_qc: false
+run_taxonomic_profiling: true
+run_functional_profiling: true
+run_viral_profiling: false
+run_strain_profiling: false
+run_vis: false
+run_stats: false
+check_inputs: true
+fail_on_bad_inputs: true
+# 4.1.1 uses the historical --bowtie2db and --bowtie2out flags.
+metaphlan_version: metaphlan_v3
+metaphlan_index: mpa_vJun23_CHOCOPhlAnSGB_202403
+# HUMAnN 3 expects relative abundance as the last column.
+metaphlan_analysis_type: rel_ab
+metaphlan_read_min_len: 70
+# Upstream label, not a software version: actual installed binary must be 3.9.
+humann_version: humann_v37
+humann_bypass_prescreen: false
+humann_bypass_nucleotide_search: false
+humann_save_unaligned_reads: false
+run_humann_regroup: false
+humann_regroups: []
+run_humann_rename: false
+run_humann_merge: true

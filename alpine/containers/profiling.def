@@ -1,0 +1,18 @@
+Bootstrap: docker
+From: mambaorg/micromamba:2.0.5
+
+%post
+    # Candidate recipe: solve/build on Alpine-compatible x86_64 Linux, validate versions.
+    /bin/micromamba create -y -p /opt/bb -c conda-forge -c bioconda --strict-channel-priority \
+        python=3.10 metaphlan=4.1.1 humann=3.9 bowtie2 diamond pigz bzip2 coreutils procps
+    /bin/micromamba list -p /opt/bb --explicit > /opt/bb-conda-explicit.txt
+    /bin/micromamba clean --all --yes
+
+%environment
+    export PATH=/opt/bb/bin:$PATH
+
+%test
+    metaphlan --version
+    humann --version
+    bowtie2 --version
+    diamond version

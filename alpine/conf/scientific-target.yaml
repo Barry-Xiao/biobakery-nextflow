@@ -1,0 +1,75 @@
+# AGREED DESIGN RECORD ONLY. Not passed to Nextflow until wired and tested.
+release: 0.1.0-dev
+input: {format: native_biobakery_csv, layouts: [PE, SE], fail_on_bad_inputs: true}
+preprocessing:
+  tool: fastp
+  adapter_detection: automatic
+  paired_adapter_detection: true
+  cut_right: true
+  cut_right_window_size: 4
+  cut_right_mean_quality: 20
+  minimum_length: 75
+  poly_g: false
+  poly_x: false
+  low_complexity: false
+  correction: false
+  deduplication: false
+  merge_overlaps: false
+  subsampling: false
+  retain_quality_orphans: true
+  # Additional fastp quality/N filters to be explicitly reviewed before production.
+  trimmomatic: bypass
+  trf: true
+host_screen:
+  tool: KneadData_Bowtie2
+  reference: [T2T_CHM13v2.0, GRCh38, PhiX174_NC_001422.1]
+  alignment: very-sensitive-local
+  pairing: strict
+  independent_mate_screen: true
+  screen_quality_orphans: true
+  separate_contaminant_counts: true
+  retain_contaminant_reads: false
+  retain_clean_pairs_and_orphans: true
+metaphlan:
+  version: '4.1.1'
+  index: mpa_vJun23_CHOCOPhlAnSGB_202403
+  analysis_type: rel_ab_w_read_stats
+  unclassified_estimation: true
+  read_min_len: 70
+  retain_mapping: true
+  humann_prescreen: {analysis_type: rel_ab, unclassified_estimation: false}
+  fallback: module_Bowtie2_then_SAM
+  bacteria_only: {ranks: [phylum, class, order, family, genus, species], counts: estimated, renormalize: true}
+humann:
+  version: '3.9'
+  nucleotide_database: full_chocophlan.v201901_v31
+  protein_database: uniref90_annotated_v201901b_full
+  input: all_cleaned_reads
+  prescreen_percent: 0.01
+  bowtie: very-sensitive
+  nucleotide_identity: 0
+  nucleotide_query_coverage: 90
+  nucleotide_subject_coverage: 50
+  diamond_sensitivity: default
+  translated_identity: 80
+  translated_query_coverage: 90
+  translated_subject_coverage: 50
+  evalue: 1.0
+  minpath: true
+  gap_fill: true
+  xipe: false
+  regroup: [KO, EC, MetaCyc_reactions]
+  normalization: [native, CPM_with_special_features]
+  retain_strata: true
+  retain_native_per_sample: true
+  retain_regrouped_per_sample: false
+qc:
+  fastqc_raw: true
+  fastqc_clean: true
+  multiqc: true
+  flags_only: true
+  low_clean_reads: 5000000
+  low_retention_pct: 50
+  high_host_pct: 20
+  low_mean_clean_length: 90
+  high_humann_unmapped_pct: 50

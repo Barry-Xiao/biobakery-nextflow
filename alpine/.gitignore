@@ -1,0 +1,10 @@
+/site.env
+/.nextflow*
+/__pycache__/
+**/__pycache__/
+*.sif
+*.fastq
+*.fastq.gz
+*.fq.gz
+*.sam
+*.bz2
