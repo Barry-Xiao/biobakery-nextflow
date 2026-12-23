@@ -1,0 +1,189 @@
+{
+  "schema_version": 1,
+  "reference_version": "v1",
+  "build_enabled": false,
+  "build_blockers": [
+    "Confirm all archive layouts, HTTPS availability and source checksums or explicitly approve first-verified SHA256 for sources lacking independent published checksums before enabling real preparation in 006B.",
+    "Implement and validate the component builders and software compatibility checks on Alpine."
+  ],
+  "software": {
+    "python": "3.12.16",
+    "metaphlan": "4.1.1",
+    "humann": "3.9",
+    "bowtie2": "2.5.5",
+    "diamond": "2.2.9",
+    "glpk": "5.0",
+    "perl": "5.32.1"
+  },
+  "components": {
+    "host": {
+      "path": "host/combined_bowtie2",
+      "version": "GRCh38.p14+T2T-CHM13v2.0+NC_001422.1",
+      "required": [
+        "human_combined.1.bt2l",
+        "human_combined.2.bt2l",
+        "human_combined.3.bt2l",
+        "human_combined.4.bt2l",
+        "human_combined.rev.1.bt2l",
+        "human_combined.rev.2.bt2l",
+        "reference_sequences.tsv"
+      ],
+      "sources": [
+        {
+          "name": "GCF_000001405.40_GRCh38.p14_genomic.fna.gz",
+          "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/GCF_000001405.40_GRCh38.p14/GCF_000001405.40_GRCh38.p14_genomic.fna.gz",
+          "verification": "published_md5",
+          "checksum_url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/GCF_000001405.40_GRCh38.p14/md5checksums.txt",
+          "checksum_name": "GCF_000001405.40_GRCh38.p14.md5checksums.txt",
+          "checksum_entry": "GCF_000001405.40_GRCh38.p14_genomic.fna.gz"
+        },
+        {
+          "name": "GCF_009914755.1_T2T-CHM13v2.0_genomic.fna.gz",
+          "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/009/914/755/GCF_009914755.1_T2T-CHM13v2.0/GCF_009914755.1_T2T-CHM13v2.0_genomic.fna.gz",
+          "verification": "published_md5",
+          "checksum_url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/009/914/755/GCF_009914755.1_T2T-CHM13v2.0/md5checksums.txt",
+          "checksum_name": "GCF_009914755.1_T2T-CHM13v2.0.md5checksums.txt",
+          "checksum_entry": "GCF_009914755.1_T2T-CHM13v2.0_genomic.fna.gz"
+        },
+        {
+          "name": "NC_001422.1.fasta",
+          "url": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=NC_001422.1&rettype=fasta&retmode=text",
+          "verification": "pending_sha256"
+        }
+      ],
+      "validation_checks": [
+        "assembly_accessions",
+        "fasta_content",
+        "bowtie2_inspect",
+        "three_reference_read_alignment"
+      ],
+      "index": {
+        "builder": "bowtie2-build",
+        "version": "2.5.5",
+        "args": [
+          "--large-index"
+        ],
+        "reference_order": [
+          "GRCh38",
+          "CHM13v2",
+          "PhiX174"
+        ],
+        "header_prefixes": [
+          "GRCh38|",
+          "CHM13v2|",
+          "PhiX174|"
+        ],
+        "scope": "full RefSeq assemblies including supplied alternate, patch and unplaced sequences",
+        "phix_bases": 5386
+      }
+    },
+    "metaphlan": {
+      "path": "metaphlan/mpa_vJun23_CHOCOPhlAnSGB_202403",
+      "version": "mpa_vJun23_CHOCOPhlAnSGB_202403",
+      "required": [
+        "mpa_vJun23_CHOCOPhlAnSGB_202403.1.bt2l",
+        "mpa_vJun23_CHOCOPhlAnSGB_202403.2.bt2l",
+        "mpa_vJun23_CHOCOPhlAnSGB_202403.3.bt2l",
+        "mpa_vJun23_CHOCOPhlAnSGB_202403.4.bt2l",
+        "mpa_vJun23_CHOCOPhlAnSGB_202403.rev.1.bt2l",
+        "mpa_vJun23_CHOCOPhlAnSGB_202403.rev.2.bt2l",
+        "mpa_vJun23_CHOCOPhlAnSGB_202403.pkl",
+        "mpa_latest"
+      ],
+      "sources": [
+        {
+          "name": "mpa_vJun23_CHOCOPhlAnSGB_202403.tar",
+          "url": "https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/mpa_vJun23_CHOCOPhlAnSGB_202403.tar",
+          "verification": "pinned_md5",
+          "md5": "d985de75a217cd319e721863f68e7d33",
+          "checksum_url": "https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/mpa_vJun23_CHOCOPhlAnSGB_202403.md5",
+          "checksum_name": "mpa_vJun23_CHOCOPhlAnSGB_202403.md5",
+          "checksum_entry": "mpa_vJun23_CHOCOPhlAnSGB_202403.tar"
+        },
+        {
+          "name": "mpa_vJun23_CHOCOPhlAnSGB_202403_bt2.tar",
+          "url": "https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/bowtie2_indexes/mpa_vJun23_CHOCOPhlAnSGB_202403_bt2.tar",
+          "verification": "pinned_md5",
+          "md5": "8caae86b4d2931416cbdbb92f5985cef",
+          "checksum_url": "https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/bowtie2_indexes/mpa_vJun23_CHOCOPhlAnSGB_202403_bt2.md5",
+          "checksum_name": "mpa_vJun23_CHOCOPhlAnSGB_202403_bt2.md5",
+          "checksum_entry": "mpa_vJun23_CHOCOPhlAnSGB_202403_bt2.tar",
+          "note": "Carried from prior prototype; re-fetch official checksum before enabling."
+        }
+      ],
+      "validation_checks": [
+        "bowtie2_inspect",
+        "metadata_load",
+        "index_version"
+      ]
+    },
+    "chocophlan": {
+      "path": "humann/chocophlan",
+      "version": "v201901_v31",
+      "required": [],
+      "sources": [
+        {
+          "name": "full_chocophlan.v201901_v31.tar.gz",
+          "url": "https://huttenhower.sph.harvard.edu/humann_data/chocophlan/full_chocophlan.v201901_v31.tar.gz",
+          "verification": "pending_sha256"
+        }
+      ],
+      "validation_checks": [
+        "archive_integrity",
+        "pangenome_version"
+      ],
+      "file_rules": [
+        {
+          "glob": "*v201901_v31*.ffn.gz",
+          "min_count": 1000,
+          "all_data_files_match": true
+        }
+      ]
+    },
+    "uniref90": {
+      "path": "humann/uniref90",
+      "version": "v201901b_full",
+      "required": [
+        "uniref90_201901b_full.dmnd"
+      ],
+      "sources": [
+        {
+          "name": "uniref90_annotated_v201901b_full.tar.gz",
+          "url": "https://huttenhower.sph.harvard.edu/humann_data/uniprot/uniref_annotated/uniref90_annotated_v201901b_full.tar.gz",
+          "verification": "pending_sha256"
+        }
+      ],
+      "validation_checks": [
+        "archive_integrity",
+        "diamond_dbinfo",
+        "database_version"
+      ]
+    },
+    "utility_mapping": {
+      "path": "humann/utility_mapping",
+      "version": "full_mapping_v201901b",
+      "required": [
+        "map_ko_uniref90.txt.gz",
+        "map_level4ec_uniref90.txt.gz",
+        "map_uniref90_name.txt.bz2"
+      ],
+      "sources": [
+        {
+          "name": "full_mapping_v201901b.tar.gz",
+          "url": "https://huttenhower.sph.harvard.edu/humann_data/full_mapping_v201901b.tar.gz",
+          "verification": "pending_sha256"
+        }
+      ],
+      "validation_checks": [
+        "archive_integrity",
+        "required_mappings"
+      ]
+    }
+  },
+  "source_notes": [
+    "HUMAnN v3.9 source lists HTTP URLs; HTTPS equivalents are proposed, not tested on Alpine.",
+    "The MetaPhlAn metadata MD5 was independently re-read; index MD5 from the earlier prototype needs reconfirmation.",
+    "NCBI assembly accession versions confirmed; checksum manifests must be retrieved and validated.",
+    "Required archive layouts are candidate assertions from the prototype, not yet verified on real data."
+  ]
+}
