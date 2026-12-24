@@ -1,11 +1,101 @@
-# Reference databases on Alpine — Update 006A / 006B-1
+# Reference databases on Alpine — Update 006B-2
+
+## 006B-2: build and seal the audited release
+
+The Alpine source audit (job 38317188) passed all five component tasks. The
+new v1 lock pins the eight observed SHA256 digests; six additionally match
+upstream/developer-published MD5. ChocoPhlAn v3.1 and PhiX retain observed-only
+checksum provenance. This is an approved byte identity, not independent
+authentication. The earlier candidate lock fingerprint is retained explicitly
+for adopting the old audit records. `build_enabled: true` enables construction,
+not analysis; `DATABASE_READY` is written only after final full verification.
+
+**Apply 006B-2 on top of 006B-1; do not rerun the old candidate audit with the
+new lock.** Keep the original audit sources and reports. No SIF rebuild is
+needed. In `alpine/site.env`, use the same DB_ROOT, DB_VERSION=v1 and RUN_ROOT
+used in the successful audit. PROFILE_SIF must be the absolute verified
+@-free path of the production profiling SIF with its `.sha256` sidecar.
+Set NXF_VER=25.10.2 and use the matching Alpine module.
+
+From the verified @-free repository alias, run:
+
+```bash
+python3 -m unittest discover -s alpine/tests -v
+module load slurm/alpine
+bash "$PWD/alpine/bin/run_reference_build.sh"
+```
+
+If PWD contains @, use the absolute logical alias instead of `$PWD`. The
+launcher prints the run directory under `$RUN_ROOT/reference-build/build.*`.
+The controller explicitly overrides NXF_VER, NXF_HOME, NXF_TEMP and NXF_WORK
+after loading the Nextflow module. It submits the five build tasks, then a
+separate sealing task. Only JSON task reports enter the Nextflow output cache.
+
+The release-wide manager lock requires serialized construction (maxForks=1,
+queueSize=1); it is separate from the two-task source acquisition workflow.
+Host index: 32 CPUs, 120 GB, 72 h. MetaPhlAn: 4 CPUs, 32 GB, 24 h; other
+profiling components: 4 CPUs, 16 GB, 24 h; sealing: 2 CPUs, 8 GB, 24 h.
+These are initial estimates, not benchmarked. All tasks use cpu-long by
+default. Controller walltime is 7 days. Do not run overlapping builds.
+
+Sources are copied into each manager staging bundle from the audited cache
+without hardlinks and rehashed before use. This intentionally retains an
+independent copy of the original archives under v1, so the completed release
+does not depend on `.v1-source-audit`. If no candidate cache exists for a
+component (e.g. a fresh installation), the builder can acquire the exact
+locked source directly; any mismatch stops. An existing candidate component
+with invalid identity, missing files, or changed bytes stops rather than
+triggering a replacement download. Keep the audit cache until v1 and the
+biological pilot pass, and archive the final release including source files.
+
+The builder runs scientific construction in the checked profiling SIF,
+using fixed `/stage`, `/code` and `/lock` binds, `--cleanenv`, `--no-home`,
+explicit `/opt/bb/bin` tools, and actual software/version and SIF checksum
+checks. It uses a manager-owned `build-work/` directory within staging,
+not the ordinary Nextflow work tree, to extract or build generated files.
+A recognized interrupted build may restart only its generated scratch;
+retained sources and all completed bundles are preserved. Unknown scratch
+identity, unexpected staged data, or checksum mismatch stops. After successful
+validation, generated data are renamed into `data/` and verified against the
+validation report; only then is the recognized scratch removed. The manager
+creates the component receipt and atomically publishes the bundle.
+
+Component tests: exact host FASTA counts and prefixed identifiers, six large
+index parts, complete Bowtie2 index name inventory, and three reference-derived
+read alignments (human cross-mapping is acceptable, PhiX must map to PhiX);
+MetaPhlAn archive inventory, metadata load, index inspection and marker read
+alignment; ChocoPhlAn exact archive member count and gzip/FASTA-header checks;
+DIAMOND dbinfo; all utility-map compressed streams and required mapping rows.
+The official MetaPhlAn 4.1.1 source confirms bz2 pickle loading and the
+plain-text mpa_latest format. Keep its viral FASTA uncompressed as well as
+the original compressed file. Full MetaPhlAn/HUMAnN/MinPath profiling and
+read-only analysis configuration remain separate subsequent tests.
+
+Monitor `controller-*.out`, `controller-*.err`, `nextflow.log` and task
+`.command.err` in the printed run directory. Failed command logs remain under
+`$DB_ROOT/v1/.staging/<component>/build-work/`; a retry may discard only that
+recognized scratch. A successful run reports:
+
+```text
+REFERENCE_DATABASE_BUILD_PASSED (v1 sealed; biological profiling pending)
+```
+
+`summary.json` and `reports/release.json` must agree on state `ready`.
+Inspect the release using the manager status command; full `verify` may be
+run on an allocated compute node and rereads every file. Sealing already
+performs full verification. Do not manually modify a sealed release.
+If a build fails, inspect the actual task error and stage before retrying;
+no blanket deletion is necessary. Re-running the same launcher skips
+validated components. Automatic analysis initialization is still 006C.
+
+## Historical 006B-1 audit instructions (for the old lock only)
 
 ## 006B-1: source audit before production preparation
 
 006A passed on Alpine according to the user. 006B is being staged: 006B-1
 checks the source bytes and real archive layout before 006B-2 builds and
 publishes indexes. This is intentionally not a production preparation workflow.
-`build_enabled: false` remains in v1, so no audit can create `v1/DATABASE_READY`.
+At 006B-1, `build_enabled: false` prevented any audit from creating `v1/DATABASE_READY`.
 The analysis launcher and SIF are untouched. Do not run the standalone prototype.
 
 New independently checked evidence (2026-12-23): both MetaPhlAn archive MD5s
@@ -81,7 +171,7 @@ from the successful audit; do not transfer the archives. 006B-2 will review
 those actual byte hashes/layouts, implement approved source adoption into the
 manager's staged bundles (reusing rather than re-downloading the audited
 archives), use the validated profiling SIF for index construction and functional
-checks, and only then finalize v1. Adoption is not implemented by 006B-1; keep
+checks, and only then finalize v1. Adoption was not implemented by 006B-1; keep
 the candidate files. Current download sources and candidate archive layouts may
 still fail on Alpine. If so, send the first failing task's `.command.err`,
 `.command.log`, and controller output, not just the final Nextflow error.
@@ -95,7 +185,7 @@ execution and server availability remain to be verified on Alpine; Nextflow
 was not installed in the development container and GitHub could not be resolved
 from it. These limitations are why the next Alpine command is the small probe.
 
-## Scope and status (006A foundation)
+## Historical scope (006A foundation)
 
 006A implements the persistent database state/validation foundation, **not** the
 Nextflow download/index tasks or automatic launcher integration. All production
@@ -129,8 +219,8 @@ Alpine scratch is subject to purging, and references must later be archived.
 No reference files need to be downloaded to the user's personal computer.
 
 The four old database parameters in `site.env.example` remain required by the
-existing smoke launcher until 006C. The new settings are documentation only in
-006A. The user-facing production command will remain the sample-sheet launcher.
+existing smoke launcher until 006C. The new settings were documentation only in
+006A and are now consumed by the reference launchers. The user-facing production command will remain the sample-sheet launcher.
 
 ## Reference specification and version policy
 
@@ -142,7 +232,7 @@ lock are SHA256-hashed, so even formatting edits invalidate a prepared release.
 Once v1 is finalized in 006B, do not edit it in place; create a new version for
 scientific or construction changes. Only v1 is currently supported.
 
-The candidate release specifies full GRCh38.p14 and T2T-CHM13v2.0 RefSeq
+The reference release specifies full GRCh38.p14 and T2T-CHM13v2.0 RefSeq
 assemblies, PhiX174 NC_001422.1, Bowtie2 2.5.5 large index, the corrected
 MetaPhlAn Jun23 202403 database, full HUMAnN ChocoPhlAn v3.1, UniRef90 and
 utility mappings. Actual compatibility is not established by names alone.
@@ -167,12 +257,10 @@ Source verification policies:
 
 Evidence reviewed: HUMAnN v3.9 official source `humann/tools/humann_databases.py`
 (https://github.com/biobakery/humann/blob/v3.9/humann/tools/humann_databases.py)
-contains the three named archives, with HTTP URLs; HTTPS equivalents remain
-untested on Alpine. NCBI accessions are confirmed; official MD5 files must be
-retrieved. MetaPhlAn metadata MD5 was rechecked at the official server; the
-Bowtie2 archive MD5 is carried from the prior prototype and must be reconfirmed.
-Required layouts/filenames and count rules are candidate checks from the
-prototype and need real archive verification. No source is claimed downloaded.
+contains the three named archives. The HTTPS endpoints, checksum evidence and
+archive inventory were confirmed by the successful 006B-1 Alpine source audit.
+All eight actual observed SHA256 values are now in v1. Real construction and
+biological profiling remain to be tested on Alpine.
 
 ## Release layout
 
@@ -222,8 +310,7 @@ conflicting preparation holds the lock. `status` returns 0 for valid state
 reports, **not** necessarily readiness. Consumers must check `state == ready`.
 
 Write commands `initialize`, `build-component NAME -- COMMAND ...`, `finalize`,
-and `authorize-rebuild NAME` exist for the next development stage, but refuse
-all production writes under the current v1 lock. Synthetic fixtures use an
+and `authorize-rebuild NAME` are enabled by the 006B-2 v1 lock. Synthetic fixtures use an
 independent test-only lock supplied to the Python class, not the production CLI.
 The manager currently serializes writers using Linux `flock` over the release
 and holds the lock across the builder command. A busy process is reported rather
@@ -231,8 +318,8 @@ than queued. The lock descriptor is inherited by the direct builder process to
 reduce the risk of release during an interrupted manager; builders must not
 spawn detached writers, and actual filesystem/Slurm interruption behavior must
 be tested on Alpine. Never unlink a lock file (that can split the lock domain).
-Nextflow 006B must serialize release-writing tasks or implement/test separate
-component locks and atomic manifest merging before allowing parallel writes.
+Nextflow 006B-2 serializes release-writing tasks. Separate component locks and
+atomic manifest merging would need testing before allowing parallel writes.
 Read-only checks acquire a shared lock when the lock file exists, but do not
 create one for a relocated read-only release. The manager is cooperative, not a
 security boundary against arbitrary external modification. 006C must ensure
@@ -249,7 +336,7 @@ It requires the `data/` layout, exact source inventory under `sources/`, and a
 version dictionary, actual builder SIF SHA256, and every required check in
 `checks` set to boolean true. The trusted builder must actually perform those
 checks before reporting success; 006A checks the report and byte integrity, not
-biological validity or actual SIF identity. 006B must implement that proof.
+biological validity or actual SIF identity. 006B-2 implements those checks; actual Alpine execution remains pending.
 Unrecognized staging-root files or links stop preparation. Within `data/`
 and `sources/`, the trusted builder must recognize its own partial files and
 refuse unexpected content; the manager checks the final inventory. Retain needed builder

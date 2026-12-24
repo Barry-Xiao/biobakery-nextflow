@@ -199,12 +199,16 @@ def load_lock(path, version):
             require(method in ('pinned_sha256', 'pinned_md5', 'published_md5', 'pending_sha256', 'record_sha256'), f'Unknown checksum policy: {n}')
             if method == 'pinned_sha256':
                 require(HEX.fullmatch(source['sha256']), f'Invalid SHA256: {n}')
-            if method in ('pinned_md5', 'published_md5'):
+                if 'md5' in source:
+                    require(MD5.fullmatch(source['md5']), f'Invalid locked MD5: {n}')
+                if 'checksum_sha256' in source:
+                    require(HEX.fullmatch(source['checksum_sha256']), f'Invalid checksum sidecar SHA256: {n}')
+            if method in ('pinned_md5', 'published_md5') or 'checksum_name' in source:
                 check = source['checksum_name']
                 require(len(relative(check).parts) == 1 and check not in seen and source['checksum_url'].startswith('https://'), f'Invalid checksum source: {n}')
                 seen.add(check)
                 require(isinstance(source['checksum_entry'], str), f'Missing checksum entry: {n}')
-                if method == 'pinned_md5':
+                if method == 'pinned_md5' or method == 'pinned_sha256':
                     require(MD5.fullmatch(source['md5']), f'Invalid MD5: {n}')
             require(not lock['build_enabled'] or method != 'pending_sha256', f'Unresolved checksum policy: {n}')
     return lock, digest_bytes(raw)
@@ -285,9 +289,9 @@ class Manager:
         directory(p)
         ident, _ = read_json(p / STAGE)
         require(ident == self.stage_identity(name), f'Unrecognized interrupted stage: {p}')
-        allowed = {STAGE, 'data', 'sources', 'validation.json', RECEIPT}
+        allowed = {STAGE, 'data', 'sources', 'validation.json', RECEIPT, 'build-work'}
         require({x.name for x in p.iterdir()} <= allowed, f'Unknown stage contents: {p}')
-        for child in ('data', 'sources'):
+        for child in ('data', 'sources', 'build-work'):
             if present(p / child):
                 inspect_tree(p / child, allow_empty=True)
         for child in ('validation.json', RECEIPT):
@@ -360,17 +364,20 @@ class Manager:
             method = source['verification']
             if method == 'pinned_sha256':
                 require(hashes['sources/' + f] == source['sha256'], f'Pinned SHA256 mismatch: {f}')
-            elif method in ('pinned_md5', 'published_md5'):
+            if method in ('pinned_md5', 'published_md5') or (method == 'pinned_sha256' and 'checksum_name' in source):
                 matches = []
                 for line in (bundle / 'sources' / source['checksum_name']).read_text().splitlines():
                     fields = line.split(maxsplit=1)
                     if len(fields) == 2 and fields[1].lstrip('*').removeprefix('./') == source['checksum_entry']:
                         matches.append(fields[0].lower())
                 require(len(matches) == 1 and MD5.fullmatch(matches[0]), f'Missing/ambiguous published MD5: {f}')
-                if method == 'pinned_md5':
+                if method in ('pinned_md5', 'pinned_sha256'):
                     require(matches[0] == source['md5'], f'Published MD5 differs from lock: {f}')
-                require(hash_file(p, 'md5') == matches[0], f'MD5 mismatch: {f}')
-            else:
+                if method != 'pinned_sha256':
+                    require(hash_file(p, 'md5') == matches[0], f'MD5 mismatch: {f}')
+                if 'checksum_sha256' in source:
+                    require(hashes['sources/' + source['checksum_name']] == source['checksum_sha256'], f'Checksum sidecar SHA256 mismatch: {f}')
+            elif method != 'pinned_sha256':
                 require(method == 'record_sha256', f'Unresolved source checksum policy: {f}')
 
     def check_bundle(self, name, bundle, full=False):

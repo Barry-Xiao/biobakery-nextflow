@@ -1,11 +1,8 @@
 {
   "schema_version": 1,
   "reference_version": "v1",
-  "build_enabled": false,
-  "build_blockers": [
-    "006B-1: acquire and audit the exact source bytes on Alpine; review SHA256 candidates, especially sources without independently published checksums, and pin accepted hashes before enabling v1.",
-    "006B-2: implement and validate component extraction, host index building, functional checks and publication on Alpine."
-  ],
+  "build_enabled": true,
+  "build_blockers": [],
   "software": {
     "python": "3.12.16",
     "metaphlan": "4.1.1",
@@ -32,23 +29,43 @@
         {
           "name": "GCF_000001405.40_GRCh38.p14_genomic.fna.gz",
           "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/GCF_000001405.40_GRCh38.p14/GCF_000001405.40_GRCh38.p14_genomic.fna.gz",
-          "verification": "published_md5",
+          "verification": "pinned_sha256",
           "checksum_url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/000/001/405/GCF_000001405.40_GRCh38.p14/md5checksums.txt",
           "checksum_name": "GCF_000001405.40_GRCh38.p14.md5checksums.txt",
-          "checksum_entry": "GCF_000001405.40_GRCh38.p14_genomic.fna.gz"
+          "checksum_entry": "GCF_000001405.40_GRCh38.p14_genomic.fna.gz",
+          "sha256": "11912a45a545bf01a10b2a7f10eb7a42924436b4d19b476b1899834fb7ba74a3",
+          "checksum_evidence": "upstream_checksum_file",
+          "md5": "c30471567037b2b2389d43c908c653e1",
+          "fasta_expected": {
+            "sequence_count": 705,
+            "bases": 3298430636
+          }
         },
         {
           "name": "GCF_009914755.1_T2T-CHM13v2.0_genomic.fna.gz",
           "url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/009/914/755/GCF_009914755.1_T2T-CHM13v2.0/GCF_009914755.1_T2T-CHM13v2.0_genomic.fna.gz",
-          "verification": "published_md5",
+          "verification": "pinned_sha256",
           "checksum_url": "https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/009/914/755/GCF_009914755.1_T2T-CHM13v2.0/md5checksums.txt",
           "checksum_name": "GCF_009914755.1_T2T-CHM13v2.0.md5checksums.txt",
-          "checksum_entry": "GCF_009914755.1_T2T-CHM13v2.0_genomic.fna.gz"
+          "checksum_entry": "GCF_009914755.1_T2T-CHM13v2.0_genomic.fna.gz",
+          "sha256": "1e57906a609bf97fdb8e23120e6e6ab4f9a516fb6d28276086e890f1ea4c8370",
+          "checksum_evidence": "upstream_checksum_file",
+          "md5": "5a2c359a054041f405aabb4facaba76d",
+          "fasta_expected": {
+            "sequence_count": 24,
+            "bases": 3117275501
+          }
         },
         {
           "name": "NC_001422.1.fasta",
           "url": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=NC_001422.1&rettype=fasta&retmode=text",
-          "verification": "pending_sha256"
+          "verification": "pinned_sha256",
+          "sha256": "caa155c83967cc080f4f188f14f1f28c18d77448e87c3d00d3579ed348f4de2a",
+          "checksum_evidence": "observed_sha256_only",
+          "fasta_expected": {
+            "sequence_count": 1,
+            "bases": 5386
+          }
         }
       ],
       "validation_checks": [
@@ -88,33 +105,46 @@
         "mpa_vJun23_CHOCOPhlAnSGB_202403.rev.1.bt2l",
         "mpa_vJun23_CHOCOPhlAnSGB_202403.rev.2.bt2l",
         "mpa_vJun23_CHOCOPhlAnSGB_202403.pkl",
-        "mpa_latest"
+        "mpa_latest",
+        "mpa_vJun23_CHOCOPhlAnSGB_202403_SGB.fna.bz2",
+        "mpa_vJun23_CHOCOPhlAnSGB_202403_VINFO.csv",
+        "mpa_vJun23_CHOCOPhlAnSGB_202403_VSG.fna.bz2",
+        "mpa_vJun23_CHOCOPhlAnSGB_202403_VSG.fna"
       ],
       "sources": [
         {
           "name": "mpa_vJun23_CHOCOPhlAnSGB_202403.tar",
           "url": "https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/mpa_vJun23_CHOCOPhlAnSGB_202403.tar",
-          "verification": "pinned_md5",
+          "verification": "pinned_sha256",
           "md5": "d985de75a217cd319e721863f68e7d33",
           "checksum_url": "https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/mpa_vJun23_CHOCOPhlAnSGB_202403.md5",
           "checksum_name": "mpa_vJun23_CHOCOPhlAnSGB_202403.md5",
-          "checksum_entry": "mpa_vJun23_CHOCOPhlAnSGB_202403.tar"
+          "checksum_entry": "mpa_vJun23_CHOCOPhlAnSGB_202403.tar",
+          "sha256": "a32901406fa9dec50329439724abac78dd4f95badbd53ad490cfce7f4c68cd83",
+          "checksum_evidence": "upstream_checksum_file",
+          "checksum_sha256": "2035f38f92dc4c711ac96525cdcbf57eb131651ad3e0dfac4ca1b29516340326",
+          "archive_members": 4
         },
         {
           "name": "mpa_vJun23_CHOCOPhlAnSGB_202403_bt2.tar",
           "url": "https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/bowtie2_indexes/mpa_vJun23_CHOCOPhlAnSGB_202403_bt2.tar",
-          "verification": "pinned_md5",
+          "verification": "pinned_sha256",
           "md5": "8caae86b4d2931416cbdbb92f5985cef",
           "checksum_url": "https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/bowtie2_indexes/mpa_vJun23_CHOCOPhlAnSGB_202403_bt2.md5",
           "checksum_name": "mpa_vJun23_CHOCOPhlAnSGB_202403_bt2.md5",
           "checksum_entry": "mpa_vJun23_CHOCOPhlAnSGB_202403_bt2.tar",
-          "note": "Official checksum independently re-read 2026-12-23: https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/bowtie2_indexes/"
+          "note": "Official checksum independently re-read 2026-12-23: https://cmprod1.cibio.unitn.it/biobakery4/metaphlan_databases/bowtie2_indexes/",
+          "sha256": "8f5fde97f35710623cdc8bc9a47937869ffe8e50f9abcacdee738562651cb440",
+          "checksum_evidence": "upstream_checksum_file",
+          "checksum_sha256": "08363767cfbf95f430a413df64bb95e05eeb607483f28bcb04ee5412a7934bc7",
+          "archive_members": 6
         }
       ],
       "validation_checks": [
         "bowtie2_inspect",
         "metadata_load",
-        "index_version"
+        "index_version",
+        "marker_read_alignment"
       ]
     },
     "chocophlan": {
@@ -125,7 +155,10 @@
         {
           "name": "full_chocophlan.v201901_v31.tar.gz",
           "url": "https://huttenhower.sph.harvard.edu/humann_data/chocophlan/full_chocophlan.v201901_v31.tar.gz",
-          "verification": "pending_sha256"
+          "verification": "pinned_sha256",
+          "sha256": "7ed1b9e159838d125462f4723f98887fcb27f8e3e90f3490768c986d65d55f7b",
+          "checksum_evidence": "observed_sha256_only",
+          "archive_members": 12773
         }
       ],
       "validation_checks": [
@@ -135,7 +168,7 @@
       "file_rules": [
         {
           "glob": "*v201901_v31*.ffn.gz",
-          "min_count": 1000,
+          "min_count": 12773,
           "all_data_files_match": true
         }
       ]
@@ -150,9 +183,13 @@
         {
           "name": "uniref90_annotated_v201901b_full.tar.gz",
           "url": "https://huttenhower.sph.harvard.edu/humann_data/uniprot/uniref_annotated/uniref90_annotated_v201901b_full.tar.gz",
-          "verification": "pending_sha256",
+          "verification": "pinned_sha256",
           "audit_md5": "da9359b6f09ff8ae49f01d0e4cf7281e",
-          "audit_md5_evidence": "https://forum.biobakery.org/t/error-for-running-humann3-with-demo-and-upgrade-database/3215 (developer Lauren McIver, 2022-02-28; same archive filename)"
+          "audit_md5_evidence": "https://forum.biobakery.org/t/error-for-running-humann3-with-demo-and-upgrade-database/3215 (developer Lauren McIver, 2022-02-28; same archive filename)",
+          "sha256": "1fe799bb8824b0a9720c10887ee2ef2c3386462ed4a89bd8941c0a8b2cac07d2",
+          "checksum_evidence": "developer_published_md5",
+          "md5": "da9359b6f09ff8ae49f01d0e4cf7281e",
+          "archive_members": 1
         }
       ],
       "validation_checks": [
@@ -173,9 +210,13 @@
         {
           "name": "full_mapping_v201901b.tar.gz",
           "url": "https://huttenhower.sph.harvard.edu/humann_data/full_mapping_v201901b.tar.gz",
-          "verification": "pending_sha256",
+          "verification": "pinned_sha256",
           "audit_md5": "ac2a21ebb2b4f10f656b015fe5d07d93",
-          "audit_md5_evidence": "https://forum.biobakery.org/t/error-for-running-humann3-with-demo-and-upgrade-database/3215 (developer Lauren McIver, 2022-02-28; same archive filename)"
+          "audit_md5_evidence": "https://forum.biobakery.org/t/error-for-running-humann3-with-demo-and-upgrade-database/3215 (developer Lauren McIver, 2022-02-28; same archive filename)",
+          "sha256": "3672f52ca961fadba704cd33eb8a66a5fdccb7af1cfeded6492e4f468245490b",
+          "checksum_evidence": "developer_published_md5",
+          "md5": "ac2a21ebb2b4f10f656b015fe5d07d93",
+          "archive_members": 20
         }
       ],
       "validation_checks": [
@@ -185,11 +226,10 @@
     }
   },
   "source_notes": [
-    "HUMAnN v3.9 official source lists these versioned HTTP URLs; HTTPS equivalents must pass Alpine preflight.",
-    "Both MetaPhlAn MD5 values independently re-read from official server on 2026-12-23.",
-    "Developer-published MD5s for the exact UniRef90 and utility mapping archive names are audit requirements; do not use the older v296 ChocoPhlAn MD5 for v201901_v31.",
-    "NCBI assembly accession versions confirmed; checksum manifests must be retrieved and verified.",
-    "PhiX and ChocoPhlAn v201901_v31 have no independently verified expected hash at this checkpoint. Candidate SHA256 is not independent authentication. Review before enabling v1.",
-    "Archive layout requirements remain candidate assertions until actual source audit."
-  ]
+    "All eight source SHA256 values pinned from successful Alpine audit job 38317188 (2026-12-23), reviewed 2026-12-24.",
+    "PhiX and ChocoPhlAn: observed SHA256 only; no independent upstream expected digest. Pinning ensures byte identity, not independent authentication.",
+    "Six other archives have matching upstream or developer-published MD5. NCBI sidecars may change unrelated entries; check locked entry. MetaPhlAn checksum sidecars are pinned as well.",
+    "The real build is enabled for development validation; production analysis remains gated until 006C and biological pilot tests."
+  ],
+  "candidate_audit_lock_sha256": "b0cdcb229a2d6908539a11f51f5c0f5dc4d312c1b5fa8960f77bca18edf6e929"
 }

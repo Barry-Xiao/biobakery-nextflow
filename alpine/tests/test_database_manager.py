@@ -271,12 +271,20 @@ class ManagerTests(unittest.TestCase):
         self.lock['components']['beta']['path']='references/alpha/nested'; self.write_lock()
         self.assert_error('Overlapping',db.Manager,self.root,'v1',self.locks)
 
-    def test_production_disabled_and_cli_exit_codes(self):
+    def test_disabled_fixture_refuses_write(self):
+        self.lock['build_enabled'] = False
+        self.write_lock()
+        self.m = db.Manager(self.root, lock_dir=self.locks)
+        self.assertFalse(self.m.status()['build_enabled'])
+        self.assert_error('Real preparation disabled', self.m.initialize)
+        self.assertFalse(self.root.exists())
+
+    def test_production_lock_enabled_and_cli_status(self):
         root=self.base/'prod'; m=db.Manager(root)
-        self.assertFalse(m.status()['build_enabled'])
-        self.assert_error('Real preparation disabled',m.initialize)
+        self.assertTrue(m.status()['build_enabled'])
+        self.assertTrue(all(s['verification'] == 'pinned_sha256' for c in m.components.values() for s in c['sources']))
         self.assertFalse(root.exists())
-        for action, code in [('status',0),('verify',3),('initialize',2)]:
+        for action, code in [('status',0),('verify',3)]:
             result=subprocess.run([sys.executable,str(SCRIPT),'--db-root',str(root),action],capture_output=True,text=True)
             self.assertEqual(result.returncode,code,result.stderr)
         self.assertFalse(root.exists())
