@@ -33,6 +33,48 @@ stderr. This marker means preflight succeeded, **not** that biological profiling
 or reference preparation was run. If a failure occurs, save the exact error;
 do not delete or rebuild any existing reference data.
 
+## Generate a native sample sheet (006C-1a)
+
+The packaged local generator requires only Python 3.9+. Use an absolute @-free
+Alpine alias for the input directory and output CSV. Use a directory containing
+only the intended reads, preferably a small, already host-depleted, non-sensitive
+pilot dataset for later smoke profiling. Choose the real read layout explicitly:
+
+```bash
+python3 "$repo/alpine/bin/generate_samplesheet.py" \
+    --reads-dir /absolute/path/reads --read-type paired \
+    --output /absolute/path/pilot.csv
+# Use --read-type single for single-end sequencing instead.
+python3 "$repo/alpine/bin/check_sheet.py" /absolute/path/pilot.csv
+bash "$repo/alpine/run.sh" --input /absolute/path/pilot.csv --preflight-only
+```
+
+The legacy `make_samplesheet.sh FOLDER PE|SE [OUTPUT.csv]` entry point delegates
+to the same generator; upstream `bin/build_samplesheet.py` is unchanged.
+The native columns are `sample,assay,read_1,read_2` with assay `mgx` and empty
+`read_2` for single-end. Input `.fastq.gz` and `.fq.gz` (including uppercase
+extensions) are supported, with default paired names `_R1/_R2`, `_1/_2` and
+optional `_001`. Single-end sample names use the full filename stem. Inspect
+the assignments before using the sheet. Optional `--recursive` and
+`--pair-regex` (named `sample` and `mate` groups) support other directory and
+filename conventions. Standard multi-lane inputs must be merged separately.
+The generator refuses incomplete pairs, duplicate assignments or file identities,
+empty/broken files, invalid sample IDs, obvious pairs in single-end mode, and
+existing output files. It preserves the supplied absolute aliases; an @ in a
+path is warned about rather than silently rewritten. It neither checks sequence
+contents nor merges lanes; it does not submit jobs or touch databases.
+
+Run the package tests with:
+
+```bash
+python3 -m unittest discover -s alpine/tests -p test_generate_samplesheet.py -v
+python3 -m unittest discover -s alpine/tests -p test_launcher_preflight.py -v
+```
+
+The integration regression exercises generated PE and SE sheets with mocked
+host tools and a missing synthetic reference release; no Slurm submission is
+permitted. The real Alpine preflight must still be checked against the sealed v1.
+
 ## Routing contract
 
 | Manager state | Reported action | Current behavior |

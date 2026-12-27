@@ -1,4 +1,5 @@
 """006C-1: real tiny manager fixtures and mocked host tools; no Slurm/downloads."""
+import gzip
 import hashlib
 import json
 import os
@@ -146,6 +147,28 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(plan['profile_sif_sha256'], self.sha)
         self.assertFalse(self.root.exists())
         self.assertEqual(list(self.runs.iterdir()), [])
+
+    def test_generated_paired_and_single_sheets(self):
+        for layout, names in (('paired', ('s_R1.fastq.gz', 's_R2.fastq.gz')),
+                              ('single', ('s.fq.gz',))):
+            with self.subTest(layout=layout):
+                reads = self.base / layout; reads.mkdir()
+                for name in names:
+                    with gzip.open(reads / name, 'wt') as f:
+                        f.write('@r\nAC\n+\nII\n')
+                sheet = self.base / (layout + '.csv')
+                generated = subprocess.run([sys.executable, str(BASE / 'bin/generate_samplesheet.py'),
+                                            '--reads-dir', str(reads), '--read-type', layout,
+                                            '--output', str(sheet)], text=True, capture_output=True)
+                self.assertEqual(generated.returncode, 0, generated.stderr)
+                out = self.launch(['--input', str(sheet), '--preflight-only'])
+                self.assertEqual(out.returncode, 0, out.stderr)
+                plan = json.loads(out.stdout.split('LAUNCHER_PREFLIGHT_PASSED')[0])
+                self.assertEqual(plan['sample_count'], 1)
+                self.assertEqual(plan['samplesheet'], str(sheet))
+                self.assertEqual(plan['action'], 'prepare')
+                self.assertFalse(self.root.exists())
+                self.assertEqual(list(self.runs.iterdir()), [])
 
     def test_shell_invalid_reference(self):
         (self.root / 'v1').mkdir(parents=True); (self.root / 'v1' / 'keep').write_text('keep')
