@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
+from fixture_paths import safe_temporary_directory
 import unittest
 from unittest.mock import Mock
 
@@ -19,7 +19,7 @@ from test_database_manager import BUILDER
 
 class ReferenceRoutingTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        temp = safe_temporary_directory(); self.addCleanup(temp.cleanup)
         self.base = Path(temp.name); self.root = self.base / 'db'
         locks = self.base / 'locks'; locks.mkdir()
         self.lock = {'schema_version': 1, 'reference_version': 'v1', 'build_enabled': True,
@@ -98,7 +98,7 @@ class ReferenceRoutingTests(unittest.TestCase):
 
 class LauncherTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        temp = safe_temporary_directory(); self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
         self.here = self.base / 'repo' / 'alpine'; (self.here / 'bin').mkdir(parents=True)
         (self.here / 'conf' / 'references').mkdir(parents=True)

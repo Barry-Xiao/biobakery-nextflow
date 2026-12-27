@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 import tarfile
-import tempfile
+from fixture_paths import safe_temporary_directory
 import unittest
 from unittest.mock import patch
 import sys
@@ -29,7 +29,7 @@ def tar(path, entries):
 
 class BuilderTests(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.tmp=safe_temporary_directory(); self.addCleanup(self.tmp.cleanup)
         self.base=Path(self.tmp.name); self.locks=self.base/'locks'; self.locks.mkdir()
         self.source={'name':'toy.tar.gz','url':'https://example.invalid/toy','verification':'pinned_sha256','sha256':sha(b'toy'),'md5':hashlib.md5(b'toy').hexdigest()}
         self.spec={'schema_version':1,'reference_version':'v1','build_enabled':True,'candidate_audit_lock_sha256':'a'*64,'software':{'bowtie2':'2.5.5'},'components':{'uniref90':{'path':'humann/uniref90','version':'toy','required':['toy.dmnd'],'validation_checks':['test'],'sources':[self.source]}}}

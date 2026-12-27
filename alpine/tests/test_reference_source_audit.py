@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tarfile
-import tempfile
+from fixture_paths import safe_temporary_directory
 import unittest
 from unittest.mock import patch
 
@@ -30,7 +30,7 @@ def make_tar(members, gz=True):
 
 class AuditTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.tmp = safe_temporary_directory(); self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         self.root = self.base / 'db'; self.locks = self.base / 'locks'; self.locks.mkdir()
         self.archive = make_tar([('db/toy.dmnd', b'toy database')])

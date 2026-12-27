@@ -71,6 +71,13 @@ python3 -m unittest discover -s alpine/tests -p test_generate_samplesheet.py -v
 python3 -m unittest discover -s alpine/tests -p test_launcher_preflight.py -v
 ```
 
+On Alpine, the default Python temporary directory can contain the ACCESS/XSEDE
+username with an @. Synthetic tests use a shared fixture helper that preserves
+safe aliases and falls back to a writable `/tmp` or `/var/tmp` when the default
+is unsafe. This affects only test fixtures, not production path validation.
+For an explicit test-only override, use `TMPDIR=/tmp TEMP=/tmp TMP=/tmp`
+before the Python test command. Both unittest and pytest are supported.
+
 The integration regression exercises generated PE and SE sheets with mocked
 host tools and a missing synthetic reference release; no Slurm submission is
 permitted. The real Alpine preflight must still be checked against the sealed v1.

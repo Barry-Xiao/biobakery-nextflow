@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
+from fixture_paths import safe_temporary_directory
 import unittest
 
 BIN = Path(__file__).resolve().parents[1] / 'bin'
@@ -15,7 +15,7 @@ import check_sheet
 
 class GeneratorTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
+        temp = safe_temporary_directory()
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
         self.reads = self.base / 'reads'

@@ -9,7 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
+from fixture_paths import safe_temporary_directory
 import unittest
 from unittest.mock import patch
 
@@ -35,7 +35,7 @@ checks = {'toy_alignment': not (len(sys.argv) > 1 and sys.argv[1] == 'failcheck'
 
 class ManagerTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
+        self.temp = safe_temporary_directory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
         self.root = self.base / 'db'
