@@ -7,7 +7,8 @@ Examples:
 
 One FASTQ per single-end sample or one R1/R2 pair per paired-end sample.
 Use a directory containing only the intended FASTQs. No lane merging or FASTQ
-content validation is performed. Input files are never modified.
+content validation is performed. Input files are never modified. The output
+CSV and its temporary file must be outside the input directory tree.
 """
 import argparse
 import csv
@@ -105,6 +106,23 @@ def build_rows(reads, layout, matcher):
     return rows
 
 
+def validate_output_location(folder, output):
+    """Reject writes into the raw directory tree, including symlink aliases.
+
+    Resolve only for this safety check; keep the supplied absolute paths in
+    the CSV. Check existing ancestor identities for alternate path aliases.
+    """
+    if not folder.is_dir():
+        raise ValueError(f'Not a directory: {folder}')
+    if not output.parent.is_dir():
+        raise ValueError(f'Output parent directory does not exist: {output.parent}')
+    raw = folder.resolve(strict=True)
+    parent = output.parent.resolve(strict=True)
+    if (output.is_relative_to(folder) or parent.is_relative_to(raw)
+            or any(folder.samefile(ancestor) for ancestor in (parent, *parent.parents))):
+        raise ValueError(f'Output must be outside the raw-data directory tree: {output}')
+
+
 def write_sheet(output, rows):
     if os.path.lexists(output):
         raise ValueError(f'Refusing to overwrite existing output: {output}')
@@ -127,7 +145,8 @@ def main(argv=None):
     parser.add_argument('--reads-dir', required=True, type=Path)
     parser.add_argument('--read-type', '--layout', required=True, type=str.lower,
                         choices=['paired', 'single', 'pe', 'se'])
-    parser.add_argument('--output', type=Path, default=Path('samplesheet.csv'))
+    parser.add_argument('--output', type=Path, default=Path('samplesheet.csv'),
+                        help='CSV path outside the raw-data directory tree')
     parser.add_argument('--recursive', action='store_true', help='Also scan child directories')
     parser.add_argument('--pair-regex', default=PAIR,
                         help='Full filename regex with named groups sample and mate (1 or 2)')
@@ -139,11 +158,13 @@ def main(argv=None):
             raise ValueError('Output must end in .csv')
         if os.path.lexists(output):
             raise ValueError(f'Refusing to overwrite existing output: {output}')
+        validate_output_location(folder, output)
         matcher = re.compile(args.pair_regex)
         if not {'sample', 'mate'}.issubset(matcher.groupindex):
             raise ValueError('--pair-regex must define named groups sample and mate')
         reads = discover(folder, args.recursive)
         rows = build_rows(reads, layout, matcher)
+        validate_output_location(folder, output)
         write_sheet(output, rows)
         print(f'Read type: {layout}\nSamples: {len(rows)}\nFASTQ files: {len(reads)}\nOutput: {output}')
         if any('@' in str(path) for path in reads) or '@' in str(output):

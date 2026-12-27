@@ -116,6 +116,55 @@ class GeneratorTests(unittest.TestCase):
         self.assertIn('Refusing to overwrite', result.stderr)
         self.assertEqual(self.sheet.read_text(), 'keep me')
 
+    def raw_snapshot(self):
+        result = {}
+        for path in (self.reads, *sorted(self.reads.rglob('*'))):
+            info = path.lstat()
+            result[str(path.relative_to(self.reads))] = (
+                info.st_mode, info.st_ino, info.st_size, info.st_mtime_ns,
+                info.st_ctime_ns, info.st_nlink,
+                path.read_bytes() if path.is_file() and not path.is_symlink() else None)
+        return result
+
+    def test_success_does_not_modify_raw_tree(self):
+        self.read('sub/a.fq.gz')
+        before = self.raw_snapshot()
+        self.success(self.run_generator('single', '--recursive'), 1)
+        self.assertEqual(self.raw_snapshot(), before)
+
+    def test_reject_output_in_raw_tree(self):
+        self.read('sub/a.fq.gz')
+        before = self.raw_snapshot()
+        for output in (self.reads / 'samples.csv', self.reads / 'sub/samples.csv'):
+            with self.subTest(output=output):
+                self.failure(self.run_generator('single', '--recursive', '--output', str(output)),
+                             'outside the raw-data directory tree')
+                self.assertFalse(output.exists())
+                self.assertEqual(self.raw_snapshot(), before)
+
+    def test_reject_output_via_symlink_alias(self):
+        self.read('sub/a.fq.gz')
+        alias = self.base / 'output-alias'
+        alias.symlink_to(self.reads / 'sub', target_is_directory=True)
+        input_alias = self.base / 'input-alias'
+        input_alias.symlink_to(self.reads, target_is_directory=True)
+        before = self.raw_snapshot()
+        for folder, output in ((self.reads, alias / 'samples.csv'),
+                               (input_alias, self.reads / 'sub/samples.csv')):
+            with self.subTest(folder=folder, output=output):
+                self.failure(self.run_generator('single', '--recursive', '--output', str(output), folder=folder),
+                             'outside the raw-data directory tree')
+                self.assertEqual(self.raw_snapshot(), before)
+
+    def test_reject_default_output_from_raw_directory(self):
+        self.read('a.fq.gz')
+        before = self.raw_snapshot()
+        result = subprocess.run([sys.executable, str(BIN / 'generate_samplesheet.py'),
+                                 '--reads-dir', str(self.reads), '--read-type', 'single'],
+                                cwd=self.reads, text=True, capture_output=True)
+        self.failure(result, 'outside the raw-data directory tree')
+        self.assertEqual(self.raw_snapshot(), before)
+
     def test_legacy_wrapper(self):
         self.read('a_1.fq.gz'); self.read('a_2.fq.gz')
         result = subprocess.run(['bash', str(BIN / 'make_samplesheet.sh'), str(self.reads),

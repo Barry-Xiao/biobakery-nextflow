@@ -63,6 +63,14 @@ empty/broken files, invalid sample IDs, obvious pairs in single-end mode, and
 existing output files. It preserves the supplied absolute aliases; an @ in a
 path is warned about rather than silently rewritten. It neither checks sequence
 contents nor merges lanes; it does not submit jobs or touch databases.
+The generator only lists directories and checks input-file metadata; it never
+opens FASTQ contents. Specify an output CSV **outside the raw-data directory
+and all its subdirectories**. Both the CSV and its temporary publication file
+are confined to the external output parent. Output locations inside the input
+tree, including ordinary symlink aliases, are rejected before writing. Existing
+outputs are never overwritten. Directory access times may be updated by the
+filesystem during scanning. Keep raw data read-only when possible, and do not
+change input or output directory mappings while the command runs.
 
 Run the package tests with:
 
