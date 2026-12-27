@@ -12,8 +12,10 @@
 3. Short nested Slurm test passed (child job 38228431, node c3cpu-e2-u7).
    Long-duration production controller and concurrency remain untested.
    See `alpine/docs/CONTAINER_BUILD.md` for the next stage.
-4. Use a small already dehosted, non-sensitive real metagenome subset (not random
-   DNA) for baseline upstream `--smoke`. The baseline deliberately uses rel_ab,
+4. First complete the 006C-1 launcher preflight (see `LAUNCHER_PREFLIGHT.md`)
+   and 006C-2 integration. The old direct smoke submission is temporarily gated
+   in `run.sh`. After integration, use a small already dehosted, non-sensitive
+   real metagenome subset (not random DNA) for the baseline smoke test. The baseline deliberately uses rel_ab,
    bypasses QC and disables regrouping. Upstream may still generate relab outputs;
    these are diagnostics, NOT the agreed final CPM tables. Confirm no samples drop.
 5. Test direct MetaPhlAn invocation with the native 4.1.1 Bowtie2. If it fails,

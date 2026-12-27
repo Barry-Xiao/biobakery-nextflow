@@ -252,9 +252,12 @@ checkout or a transient Nextflow work directory. Check quota before preparation;
 Alpine scratch is subject to purging, and references must later be archived.
 No reference files need to be downloaded to the user's personal computer.
 
-The four old database parameters in `site.env.example` remain required by the
-existing smoke launcher until 006C. The new settings were documentation only in
-006A and are now consumed by the reference launchers. The user-facing production command will remain the sample-sheet launcher.
+The four old individual database paths in `site.env.example` are ignored by
+006C-1 preflight and remain in the example only for the legacy smoke controller
+until 006C-2 replaces its path handling. `DB_ROOT` and `DB_VERSION` are consumed
+by the reference launchers and 006C-1 preflight. Do not change a sealed release
+to satisfy any legacy path. The production entry point will remain the
+sample-sheet launcher. See `LAUNCHER_PREFLIGHT.md` for the 006C-1 test gate.
 
 ## Reference specification and version policy
 
