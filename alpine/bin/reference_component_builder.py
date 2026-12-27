@@ -70,7 +70,7 @@ def copy_source(src, dest):
     os.rename(part, dest); sync_dir(dest.parent)
 
 
-def acquire(m, name, stage):
+def acquire(m, name, stage, allow_download=True):
     spec = m.components[name]; dest = stage/'sources'
     names = {s['name'] for s in spec['sources']} | {s['checksum_name'] for s in spec['sources'] if 'checksum_name' in s}
     require({p.name for p in dest.iterdir()} <= names | {n+'.part' for n in names}, 'Unrecognized staged source files')
@@ -105,6 +105,7 @@ def acquire(m, name, stage):
                     print(f'Reusing audited source {filename}', file=sys.stderr, flush=True)
                     copy_source(base/'sources'/filename, p)
                 else:
+                    require(allow_download, f'Missing acquired source {p}; run acquisition first')
                     fetch(dest,filename,url,not side,small=side)
                 if side:
                     verify_sidecar(p,s)
@@ -116,6 +117,71 @@ def acquire(m, name, stage):
     finally:
         if fd is not None: os.close(fd)
 
+
+
+def source_names(m, name):
+    spec = m.components[name]['sources']
+    return {s['name'] for s in spec} | {s['checksum_name'] for s in spec if 'checksum_name' in s}
+
+
+def cache_base(m, name):
+    return m.root / f'.{m.version}-source-cache' / name
+
+
+def cache_identity(m, name):
+    return m.stage_identity(name) | {'sources': m.components[name]['sources']}
+
+
+def verify_cache(m, name, base):
+    directory(base)
+    require(read_json(base/'identity.json')[0] == cache_identity(m,name), f'Unknown production source cache: {base}')
+    require({p.name for p in base.iterdir()} <= {'identity.json','sources'}, f'Unexpected production cache files: {base}')
+    directory(base/'sources')
+
+
+def production_acquire(m, name):
+    """Two independent acquisitions can hold shared release guards; no publication."""
+    require(name in m.components and m.lock['build_enabled'], 'Unsupported acquisition')
+    with m.guard() as release_fd:
+        state = m._inspect()[0]
+        if state['components'][name] in ('valid','published_unregistered'):
+            return {'component':name,'action':'reuse','lock_sha256':m.fingerprint}
+        require(release_fd is not None, 'Initialize recognized release before acquisition')
+        base = cache_base(m,name); base.parent.mkdir(exist_ok=True); directory(base.parent)
+        lock = base.parent/(name+'.lock')
+        fd = os.open(lock,os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
+        try:
+            regular(lock); fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            if not present(base):
+                base.mkdir(); atomic_json(base/'identity.json',cache_identity(m,name)); (base/'sources').mkdir()
+            verify_cache(m,name,base)
+            # Recover finalized files from a recognized older interrupted stage.
+            old = m.stage(name)/'sources'
+            if present(old):
+                directory(old)
+                for filename in source_names(m,name):
+                    src = old/filename; dst = base/'sources'/filename
+                    if present(src) and not present(dst) and not present(dst.with_name(dst.name+'.part')):
+                        copy_source(src,dst)
+            acquire(m,name,base)
+            return {'component':name,'action':'acquired','lock_sha256':m.fingerprint}
+        finally:
+            os.close(fd)
+
+
+def adopt_production_sources(m,name,stage):
+    """Called under exclusive manager guard: never download in short build tasks."""
+    base = cache_base(m,name); dest = stage/'sources'
+    names = source_names(m,name)
+    require({p.name for p in dest.iterdir()} <= names | {n+'.part' for n in names}, 'Unrecognized staged source files')
+    if {p.name for p in dest.iterdir()} != names:
+        directory(base.parent); verify_cache(m,name,base)
+        require({p.name for p in (base/'sources').iterdir()} == source_names(m,name), f'Incomplete acquired sources: {base}')
+        for filename in source_names(m,name):
+            dst=dest/filename
+            if not present(dst): copy_source(base/'sources'/filename,dst)
+    # Retain prior candidate checks and verify the bytes again, never fetch.
+    acquire(m,name,stage,allow_download=False)
 
 def extract_archive(path, dest, count):
     """Flatten vetted regular files only; refuse traversal, links and collisions."""
@@ -292,7 +358,10 @@ def host_main(a):
     image=Path(a.image); require(image.is_absolute() and '@' not in str(image),'Unsafe SIF path')
     image_sha=hash_file(image); expected=Path(str(image)+'.sha256').read_text().split()[0]
     require(image_sha==expected,'SIF checksum mismatch')
-    acquire(m,name,stage)
+    if getattr(a,'require_acquired',False):
+        adopt_production_sources(m, name, stage)
+    else:
+        acquire(m,name,stage)
     work=stage/'build-work'; owner=m.stage_identity(name)|{'container_sha256':image_sha}
     if present(work):
         directory(work); require(read_json(work/'owner.json')[0]==owner,'Unrecognized build scratch; inspect manually')
@@ -313,9 +382,11 @@ def host_main(a):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--inside',nargs=4); p.add_argument('--db-root'); p.add_argument('--db-version',default='v1'); p.add_argument('--image'); p.add_argument('--threads',type=int,default=2); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('--inside',nargs=4); p.add_argument('--db-root'); p.add_argument('--db-version',default='v1'); p.add_argument('--image'); p.add_argument('--threads',type=int,default=2); p.add_argument('--acquire-component'); p.add_argument('--require-acquired',action='store_true'); a=p.parse_args()
     try:
         if a.inside: build_inside(*a.inside)
+        elif a.acquire_component:
+            require(a.db_root, 'Missing DB_ROOT'); print(json.dumps(production_acquire(Manager(a.db_root,a.db_version), a.acquire_component),sort_keys=True))
         else:
             require(a.db_root and a.image and a.threads>0,'Missing builder arguments'); host_main(a)
         return 0

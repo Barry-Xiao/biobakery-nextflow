@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""006C-2 pilot run planning and provenance; never mutate input or reference data."""
+import argparse
+import csv
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+import database_manager as db
+import launcher_preflight as lp
+
+SETTINGS = ('DB_ROOT','DB_VERSION','RUN_ROOT','PROFILE_SIF','SLURM_ACCOUNT',
+            'SLURM_PARTITION','SLURM_QOS','SLURM_LONG_QOS','CONTROLLER_TIME',
+            'CONTROLLER_CPUS','CONTROLLER_MEM','QUEUE_SIZE','NEXTFLOW_MODULE',
+            'NEXTFLOW_BIN','NXF_VER','BIND_ROOTS')
+FILES = ('samplesheet.csv','smoke.yaml','reference-lock.yaml','settings.env','input-paths.json','initial-status.json')
+
+
+def need(test, msg):
+    lp.require(test,msg)
+
+
+def git_commit(repo):
+    def git(*args):
+        return subprocess.check_output(['git','-C',str(repo),*args],text=True).strip()
+    need(not git('status','--porcelain','--untracked-files=no'), 'Commit tracked workflow changes before submission')
+    return git('rev-parse','HEAD')
+
+
+def contains(root, path):
+    # Resolve only for safety comparisons, never to construct tool prefixes.
+    root, path = root.resolve(), path.resolve()
+    if root == path or root in path.parents:
+        return True
+    if root.exists():
+        return any(p.exists() and p.samefile(root) for p in (path,*path.parents))
+    return False
+
+
+def overlap(a,b):
+    return contains(a,b) or contains(b,a)
+
+
+def input_paths(sheet, explicit_root=None):
+    reads = []
+    with sheet.open(newline='',encoding='utf-8-sig') as f:
+        reader=csv.DictReader(f)
+        need(reader.fieldnames == ['sample','assay','read_1','read_2'], 'Use native four-column sample sheet from generate_samplesheet.py')
+        for row in reader:
+            for key in ('read_1','read_2'):
+                if row[key]:
+                    p=lp.safe_path(row[key],key)
+                    need(p.is_file() and os.access(p,os.R_OK), f'Unreadable input: {p}')
+                    reads.append(p)
+    need(reads,'No reads')
+    need(len(reads)<=6 and lp.check_sheet.validate(sheet)<=3,'Development pilot limited to three samples; do not use production data')
+    roots = {p.parent for p in reads}
+    if explicit_root:
+        root=lp.safe_path(explicit_root,'--reads-root')
+        need(root.is_dir() and all(contains(root,p) for p in reads),'--reads-root must contain all FASTQs')
+        roots.add(root)
+    # Include symlink targets in protection; ordinary aliases may resolve to @.
+    roots |= {p.resolve().parent for p in reads}
+    return reads,roots
+
+
+def validate_paths(env,here,sheet,outdir=None,reads_root=None):
+    here=Path(here); sheet=Path(sheet)
+    parent=lp.safe_path(outdir or str(Path(env['RUN_ROOT'])/'analysis'),'Analysis parent')
+    roots=[Path(env['RUN_ROOT']),Path(env['DB_ROOT']),parent]
+    reads,raw=input_paths(sheet,reads_root)
+    need(all(not overlap(source,here.parent) for source in raw),'Pilot reads must be outside the workflow repository')
+    for target in roots:
+        for source in raw:
+            need(not overlap(source,target),f'Output/reference/cache path overlaps raw input directory: {target} / {source}')
+    for target in [Path(env['DB_ROOT']),here.parent,Path(env['PROFILE_SIF'])]:
+        need(not overlap(parent,target),f'Analysis parent overlaps protected path: {target}')
+    lp.writable_parent(parent,'Analysis parent')
+    mem=env['CONTROLLER_MEM']; time=env['CONTROLLER_TIME']
+    need(re.fullmatch(r'[1-9][0-9]*G',mem) is not None and int(mem[:-1])<=250,'CONTROLLER_MEM must be positive GiB <=250G')
+    match=re.fullmatch(r'([1-7])-([0-2][0-9]):([0-5][0-9]):([0-5][0-9])',time)
+    need(match is not None,'CONTROLLER_TIME must use D-HH:MM:SS for cpu-long')
+    days,h,m,s=map(int,match.groups())
+    need(h<24 and 86400 < days*86400+h*3600+m*60+s <= 7*86400,'Controller cpu-long requires >24h and <=7d')
+    return parent,reads,raw
+
+
+def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integration_only=False):
+    parent,reads,raw=validate_paths(env,here,sheet,outdir,reads_root)
+    here=Path(here); repo=here.parent; sheet=Path(sheet)
+    name=name or 'pilot'
+    need(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',name) is not None,'Unsafe --run-name')
+    commit=git_commit(repo)
+    parent.mkdir(parents=True,exist_ok=True)
+    run=Path(tempfile.mkdtemp(prefix=name+'_'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'_',dir=parent))
+    prov=run/'provenance'; prov.mkdir()
+    shutil.copyfile(sheet,run/'samplesheet.csv')
+    need(lp.check_sheet.validate(run/'samplesheet.csv')==initial['sample_count'],'Sample sheet changed during submission')
+    need(input_paths(run/'samplesheet.csv',reads_root)==(reads,raw),'Input paths changed during submission')
+    shutil.copyfile(here/'conf/smoke.yaml',run/'smoke.yaml')
+    shutil.copyfile(here/'conf/references/v1.yaml',run/'reference-lock.yaml')
+    (run/'settings.env').write_text(''.join(f'export {k}={shlex.quote(env.get(k,"v1" if k=="DB_VERSION" else ""))}\n' for k in SETTINGS))
+    db.atomic_json(run/'input-paths.json',{'reads':[str(p) for p in reads],'roots':sorted(map(str,raw)),'reads_root':reads_root})
+    db.atomic_json(run/'initial-status.json',initial)
+    db.atomic_json(run/'run-identity.json',{'commit':commit,'repo':str(repo),'mode':'integration_only' if integration_only else 'profiling_only',
+        'files':{f:db.hash_file(run/f) for f in FILES}})
+    need(db.hash_file(run/'reference-lock.yaml')==initial['reference']['lock_sha256'],'Lock changed during submission')
+    print(run)
+
+
+def verify(run,here):
+    identity=db.read_json(run/'run-identity.json')[0]
+    need(identity['repo']==str(here.parent) and identity['commit']==git_commit(here.parent),'Workflow revision changed; use a fresh run')
+    need(set(identity['files'])==set(FILES),'Invalid run identity')
+    for name,sha in identity['files'].items():
+        need(db.hash_file(run/name)==sha,f'Run input changed: {name}')
+    need(db.hash_file(here/'conf/references/v1.yaml')==db.hash_file(run/'reference-lock.yaml'),'Reference lock changed')
+    return identity
+
+
+def ready(run,here,env):
+    identity=verify(run,here)
+    prior=db.read_json(run/'initial-status.json')[0]
+    status=lp.inspect_site(env,here,run/'samplesheet.csv')
+    need(status['action']=='reuse','Reference release not ready; analysis gated')
+    need(status['profile_sif_sha256']==prior['profile_sif_sha256'],'SIF changed after submission')
+    old=prior['reference']; new=status['reference']
+    need(old['lock_sha256']==new['lock_sha256'],'Reference lock changed after submission')
+    if old['state']=='ready':
+        need(old['manifest_sha256']==new['manifest_sha256'],'Previously ready release changed; stop')
+    release=Path(new['release'])
+    m=db.Manager(Path(env['DB_ROOT']),env['DB_VERSION'])
+    with m.guard():
+        need(m._inspect()[0]==new,'Reference changed while recording provenance')
+        shutil.copyfile(m.manifest,run/'provenance/database-manifest.json')
+        need(db.hash_file(run/'provenance/database-manifest.json')==new['manifest_sha256'],'Manifest changed')
+    db.atomic_json(run/'provenance/reference-status.json',new)
+    inputs=db.read_json(run/'input-paths.json')[0]
+    _,reads,roots=validate_paths(env,here,run/'samplesheet.csv',str(run.parent),inputs['reads_root'])
+    need([str(p) for p in reads]==inputs['reads'] and sorted(map(str,roots))==inputs['roots'],'Input paths changed after submission')
+    # Only this run is writable. Explicit readonly mounts override any raw
+    # aliases; disable automatic mounts to avoid Nextflow adding rw inputs.
+    mounts={}
+    def mount(p,mode,aliases=True):
+        for q in {p,p.resolve()} if aliases else {p}:
+            text=str(q)
+            need(re.fullmatch(r'/[A-Za-z0-9_./@-]+',text) is not None and text!='/',f'Unsupported mount alias: {q}')
+            need(text not in mounts or mounts[text]==mode,f'Conflicting bind modes: {text}')
+            mounts[text]=mode
+    mount(run,'rw'); mount(here.parent,'ro')
+    for root in roots: mount(root,'ro')
+    mount(release,'ro')
+    binds=[f'{p}:{p}:{mode}' for p,mode in sorted(mounts.items())]+[f'{release}:/db:ro']
+    binds.extend([f'{run}/runtime/tmp:/tmp:rw',f'{run}/runtime/var-tmp:/var/tmp:rw'])
+    options='--cleanenv --no-mount home,cwd,hostfs,bind-paths,tmp --env TMPDIR=/tmp,PYTHONNOUSERSITE=1 --bind '+','.join(binds)
+    component_paths={name:'/db/'+spec['path']+'/data' for name,spec in m.components.items()}
+    db.atomic_json(run/'provenance/bind-plan.json',{'run_options':options,'components':component_paths,'raw_roots':sorted(map(str,roots)),'reads':inputs['reads'],'mode':identity['mode'],'release':str(release),'run':str(run),'tmp':str(run/'runtime/tmp'),'var_tmp':str(run/'runtime/var-tmp')})
+    values={'BB_RUN_OPTIONS':options,'METAPHLAN_DB':component_paths['metaphlan'],'CHOCO_DB':component_paths['chocophlan'],
+            'UNIREF_DB':component_paths['uniref90'],'UTILITY_DB':component_paths['utility_mapping']}
+    (run/'binds.env').write_text(''.join(f'export {k}={shlex.quote(v)}\n' for k,v in values.items()))
+    print(json.dumps(status,sort_keys=True,indent=2))
+
+
+def check_config(run,env):
+    """Fail closed if effective Nextflow settings do not match the bind plan."""
+    text=(run/'provenance/nextflow-config.txt').read_text()
+    expected={'process.executor':'slurm','process.container':env['PROFILE_SIF'],
+              'apptainer.enabled':'true','apptainer.autoMounts':'false',
+              'apptainer.runOptions':env['BB_RUN_OPTIONS'],
+              'params.metaphlan_db':env['METAPHLAN_DB'],
+              'params.humann_db_chocophlan':env['CHOCO_DB'],
+              'params.humann_db_protein':env['UNIREF_DB'],
+              'params.humann_db_utilitymapping':env['UTILITY_DB'],
+              'params.metaphlan_db_location':'container','params.humann_db_location':'container'}
+    for key,value in expected.items():
+        matches=re.findall(r'^'+re.escape(key)+r'\s*=\s*(.*?)\s*$',text,re.M)
+        need(len(matches)==1 and matches[0].strip("'\"")==value,f'Effective Nextflow configuration mismatch: {key}; inspect provenance/nextflow-config.txt')
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=['validate','create','verify','ready','config-check']); p.add_argument('--alpine-dir',required=True); p.add_argument('--input'); p.add_argument('--outdir'); p.add_argument('--run-name'); p.add_argument('--reads-root'); p.add_argument('--run'); p.add_argument('--integration-only',action='store_true'); a=p.parse_args()
+    try:
+        here=Path(a.alpine_dir)
+        if a.action=='validate': validate_paths(os.environ,here,Path(a.input),a.outdir,a.reads_root)
+        elif a.action=='create': create(os.environ,here,Path(a.input),json.load(sys.stdin),a.outdir,a.run_name,a.reads_root,a.integration_only)
+        elif a.action=='verify': verify(Path(a.run),here)
+        elif a.action=='ready': ready(Path(a.run),here,os.environ)
+        else: check_config(Path(a.run),os.environ)
+    except (lp.PreflightError,db.DatabaseError,OSError,ValueError,KeyError,TypeError,subprocess.CalledProcessError) as e:
+        print(f'ERROR: {e}',file=sys.stderr); return 2
+    return 0
+
+if __name__=='__main__': sys.exit(main())

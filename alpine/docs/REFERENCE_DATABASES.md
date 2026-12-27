@@ -458,3 +458,28 @@ All 29 new database-manager tests and 3 existing helper tests passed in
 separate local test batches (full-suite tool runs were interrupted by execution
 time limits). The fixtures used local temporary storage including tmpfs, not
 Alpine shared storage. No production data or SIF were accessed.
+
+## 006C-2 unified preparation
+
+The unified controller first checks status. A ready release is reused without
+submitting acquisition or construction jobs. A recognized incomplete release
+is initialized with the existing manager, then `acquire_reference_sources.nf`
+uses two independent component cache locks under the manager's shared release
+guard. The 48-hour, 2 CPU, 8G cpu-long acquisition budget is separate from the
+short 006B-3 build limits. Pinned source archives and sidecars are independently
+verified; recognized cached partial downloads can resume using the existing
+fetch routine. Previously finalized sources in recognized interrupted stages
+can be copied into the cache. Existing candidate audit sources are reused when
+valid. The cache `.v1-source-cache` remains outside the release and is retained;
+no automatic cleanup. This may require additional archive storage. A partial
+legacy-stage download that has not become a final file may need reacquisition
+into the new cache. Unknown/mismatched caches stop; inspect rather than delete.
+
+The unified build invokes `--require-acquired`, so it verifies/copies existing
+bytes and never starts network transfers inside short construction jobs. It
+uses the existing exclusive release guard and unchanged production lock. The
+standalone development build command still has its legacy acquisition fallback;
+do not use it for new automatic installations. The unified acquisition cache
+path has synthetic validation only until a fresh-install Alpine test. Do not
+rebuild an existing valid release just to exercise this path. See
+[PILOT_INTEGRATION.md](PILOT_INTEGRATION.md).

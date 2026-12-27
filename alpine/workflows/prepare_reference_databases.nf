@@ -6,6 +6,7 @@ params.manager = null
 params.builder = null
 params.profile_sif = null
 params.report_dir = null
+params.require_acquired = false
 
 process BUILD_REFERENCE_COMPONENT {
     tag "${component}"
@@ -16,13 +17,14 @@ process BUILD_REFERENCE_COMPONENT {
     output:
     path "${component}.json"
     script:
+    def acquisition = params.require_acquired ? '--require-acquired' : ''
     """
     export PYTHONNOUSERSITE=1
     unset PYTHONPATH PYTHONHOME
     python3 '${params.manager}' --db-root '${params.db_root}' --db-version '${params.db_version}' \\
         build-component '${component}' -- python3 '${params.builder}' \\
         --db-root '${params.db_root}' --db-version '${params.db_version}' \\
-        --image '${params.profile_sif}' --threads '${task.cpus}' > '${component}.json'
+        --image '${params.profile_sif}' --threads '${task.cpus}' ${acquisition} > '${component}.json'
     """
 }
 

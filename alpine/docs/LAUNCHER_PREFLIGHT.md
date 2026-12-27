@@ -1,4 +1,9 @@
-# 006C-1: unified launcher preflight (development gate)
+# Unified launcher preflight (006C-1 baseline)
+
+**006C-2:** The preflight-only interface below remains available. For the new
+controller, automatic reference preparation and mount probe, see
+[PILOT_INTEGRATION.md](PILOT_INTEGRATION.md). The description below concerns
+preflight-only mode, not the new explicit profiling-only modes.
 
 This update implements **inspection and routing only**. It does not submit any
 Slurm job, run the reference preparation workflow, or execute sample analysis.

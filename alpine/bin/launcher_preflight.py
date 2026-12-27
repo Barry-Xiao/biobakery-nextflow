@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """006C-1: inspect site and reference readiness without preparing references."""
 import argparse
+import csv
 import json
 import os
 from pathlib import Path
@@ -106,6 +107,16 @@ def inspect_site(env, here, sheet):
             'RUN_ROOT must be separate from repository and SIF')
     writable_parent(runs, 'RUN_ROOT')
     count = check_sheet.validate(sheet)
+    # Even preflight's private temporary directories must not be created in
+    # the input tree. Protect both logical and resolved read parents.
+    with sheet.open(newline='', encoding='utf-8-sig') as f:
+        for row in csv.DictReader(f):
+            for key in ('read_1', 'read_2'):
+                if row.get(key):
+                    read = Path(row[key])
+                    for parent in (read.parent, read.resolve().parent):
+                        require(not overlaps(parent, runs) and not overlaps(parent, root),
+                                f'RUN_ROOT/DB_ROOT overlaps raw input directory: {parent}')
     manager = db.Manager(root, version)
     plan = reference_plan(manager)
     # A ready release can live on read-only shared storage; preparation cannot.

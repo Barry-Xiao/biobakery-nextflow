@@ -110,7 +110,8 @@ class LauncherTests(unittest.TestCase):
         self.sha = hashlib.sha256(self.image.read_bytes()).hexdigest()
         self.sidecar = Path(str(self.image) + '.sha256'); self.sidecar.write_text(self.sha + '  old-path\n')
         self.sheet = self.base / 'sheet.csv'
-        read = self.base / 'read.fq'; read.write_text('@r\nA\n+\nI\n')
+        raw = self.base / 'raw'; raw.mkdir()
+        read = raw / 'read.fq'; read.write_text('@r\nA\n+\nI\n')
         self.sheet.write_text(f'sample,assay,read_1,read_2\nS,mgx,{read},\n')
         self.root = self.base / 'db'; self.runs = self.base / 'runs'
         self.settings = dict(DB_ROOT=str(self.root), RUN_ROOT=str(self.runs), PROFILE_SIF=str(self.image),

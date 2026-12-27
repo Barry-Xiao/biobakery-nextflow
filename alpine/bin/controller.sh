@@ -1,43 +1,117 @@
-#!/bin/bash -l
+#!/bin/bash
+# 006C-2: one Slurm controller; never launch production preprocessing yet.
 set -euo pipefail
 umask 077
-here=${1:?absolute alpine directory required}
-repo=$(cd "$here/.." && pwd)
-run=${2:?}; resume=${3:-}
-set -a; source "$here/site.env"; set +a
-# Do not depend on modules inherited from the submitting shell.
+fail() { echo "ERROR: $*" >&2; exit 2; }
+[[ $# == 2 ]] || fail 'Use alpine/run.sh to submit a new pilot controller'
+here=$1; run=$2
+for p in "$here" "$run"; do [[ $p =~ ^/[A-Za-z0-9_./-]+$ && $p != / ]] || fail 'Unsafe controller path'; done
+repo=${here%/alpine}
+cd "$run"
+exec 9>controller.lock
+flock -n 9 || fail 'Another controller is active'
+[[ ! -e controller.started ]] || fail 'Controller already started; resume not enabled yet'
+: > controller.started
+trap 'rc=$?; printf "%s\n" "$rc" > "$run/controller.exit"; exit "$rc"' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
+if ! type module >/dev/null 2>&1; then
+    for init in /etc/profile.d/modules.sh /etc/profile.d/lmod.sh; do
+        if [[ -r $init ]]; then source "$init"; break; fi
+    done
+fi
+type module >/dev/null 2>&1 || fail 'Environment modules unavailable'
+# Verify the immutable run inputs BEFORE sourcing the saved settings.
+python3 -s "$here/bin/analysis_run.py" verify --alpine-dir "$here" --run "$run"
+source "$run/settings.env"
 module purge
 module load slurm/alpine
-module load "${NEXTFLOW_MODULE:-nextflow/25.10.2}"
-cd "$run"
-# Avoid concurrent controllers sharing a Nextflow cache/workdir.
-exec 9>controller.lock
-flock -n 9 || { echo 'Another controller is active' >&2; exit 1; }
+module load "$NEXTFLOW_MODULE"
+module list > "$run/provenance/modules.txt" 2>&1
+source "$here/bin/runtime_env.sh"
+bb_runtime_env "$run/runtime" || fail 'Unable to establish safe writable runtime directories'
 command -v "$NEXTFLOW_BIN" >/dev/null
 command -v apptainer >/dev/null
 command -v sbatch >/dev/null
-mkdir -p provenance
-"$NEXTFLOW_BIN" -version > provenance/nextflow.version.txt 2>&1
-grep -Fq "version ${NXF_VER:-25.10.2} " provenance/nextflow.version.txt || { echo 'Unexpected Nextflow version' >&2; exit 1; }
-module list > provenance/modules.txt 2>&1
-apptainer --version > provenance/apptainer.version.txt
-# Refuse changes to run configuration on resume; new science requires a new run root.
-manifest=$(mktemp)
-trap 'rm -f "$manifest"' EXIT
-{
-    git -C "$repo" rev-parse HEAD
-    git -C "$repo" status --porcelain --untracked-files=no
-    sha256sum "$here/site.env" "$here/conf/alpine.config" "$here/conf/smoke.yaml" "$run/samplesheet.csv" "$PROFILE_SIF"
-    cat "$here/upstream.commit"
-} > "$manifest"
-if [[ -e provenance/run_identity.txt ]]; then cmp -s "$manifest" provenance/run_identity.txt || { echo 'Run identity changed; use a fresh run root' >&2; exit 1; }; else cp "$manifest" provenance/run_identity.txt; fi
-apptainer exec --cleanenv --bind "$BIND_ROOTS" "$PROFILE_SIF" /opt/bb/bin/verify-aligners 2>&1 | tee provenance/aligner_validation.txt
-apptainer exec --cleanenv --bind "$BIND_ROOTS" "$PROFILE_SIF" cat /opt/bb-aligners.sha256 > provenance/aligners.sha256
-apptainer exec --cleanenv --bind "$BIND_ROOTS" "$PROFILE_SIF" metaphlan --version 2>&1 | tee provenance/metaphlan.version.txt
-apptainer exec --cleanenv --bind "$BIND_ROOTS" "$PROFILE_SIF" humann --version 2>&1 | tee provenance/humann.version.txt
-grep -Eq '4\.1\.1([^0-9]|$)' provenance/metaphlan.version.txt
-grep -Eq '3\.9([^0-9]|$)' provenance/humann.version.txt
-apptainer exec --cleanenv --bind "$BIND_ROOTS" "$PROFILE_SIF" bowtie2 --version > provenance/bowtie2.version.txt
-apptainer exec --cleanenv --bind "$BIND_ROOTS" "$PROFILE_SIF" diamond version > provenance/diamond.version.txt
-args=(); [[ "$resume" != --resume ]] || args=(-resume)
-"$NEXTFLOW_BIN" -log "$run/nextflow.log" -c "$here/conf/alpine.config" run "$repo/main.nf" -params-file "$here/conf/smoke.yaml" -work-dir "$run/work" --samplesheet "$run/samplesheet.csv" --outdir "$run/results" "${args[@]}"
+mkdir -p "$run/provenance" "$run/reports"
+"$NEXTFLOW_BIN" -version > "$run/provenance/nextflow.version.txt" 2>&1
+grep -Eq 'version 25\.10\.2([[:space:]]|$)' "$run/provenance/nextflow.version.txt" || fail 'Unexpected Nextflow version'
+apptainer --version > "$run/provenance/apptainer.version.txt"
+env | grep -E '^(TMPDIR|TEMP|TMP|NXF_(VER|HOME|TEMP|WORK|APPTAINER_HOME_MOUNT)|APPTAINER_(CACHEDIR|TMPDIR))=' | sort > "$run/provenance/runtime-env.txt"
+export REFERENCE_NORMAL_QOS="$SLURM_QOS" REFERENCE_QOS="$SLURM_LONG_QOS"
+# Recheck actual site and image after queue waiting, not only on submission.
+python3 -s "$here/bin/launcher_preflight.py" --alpine-dir "$here" --input "$run/samplesheet.csv" > "$run/controller-preflight.json"
+action=$(python3 - "$run/initial-status.json" "$run/controller-preflight.json" <<'PY'
+import json,sys
+with open(sys.argv[1]) as f: a=json.load(f)
+with open(sys.argv[2]) as f: b=json.load(f)
+if a['profile_sif_sha256']!=b['profile_sif_sha256'] or a['reference']['lock_sha256']!=b['reference']['lock_sha256']:
+    raise SystemExit('SIF or reference lock changed while queued')
+if a['reference']['state']=='ready' and (b['reference']['state']!='ready' or a['reference']['manifest_sha256']!=b['reference']['manifest_sha256']):
+    raise SystemExit('Previously ready reference changed; stop without recovery')
+print(b['action'])
+PY
+)
+manager() { python3 -s "$here/bin/database_manager.py" --db-root "$DB_ROOT" --db-version "$DB_VERSION" "$@"; }
+phase() {
+    local name=$1; shift
+    local base="$run/$name"
+    mkdir -p "$base/work" "$base/reports"
+    (
+        cd "$base"
+        export NXF_WORK="$base/work"
+        printf '%q ' "$NEXTFLOW_BIN" -log "$base/nextflow.log" "$@" -work-dir "$NXF_WORK" \
+            -with-trace "$base/reports/trace.tsv" -with-report "$base/reports/report.html" \
+            -with-timeline "$base/reports/timeline.html" -with-dag "$base/reports/dag.html" > "$base/command.txt"
+        printf '\n' >> "$base/command.txt"
+        "$NEXTFLOW_BIN" -log "$base/nextflow.log" "$@" -work-dir "$NXF_WORK" \
+            -with-trace "$base/reports/trace.tsv" -with-report "$base/reports/report.html" \
+            -with-timeline "$base/reports/timeline.html" -with-dag "$base/reports/dag.html"
+    )
+}
+case "$action" in
+    reuse) echo 'REFERENCE_REUSE (no acquisition or construction submitted)';;
+    prepare|resume_preparation)
+        manager initialize > "$run/reference-initialize.json"
+        phase acquisition -C "$here/conf/reference-acquire.config" run "$here/workflows/acquire_reference_sources.nf" \
+            --db_root "$DB_ROOT" --db_version "$DB_VERSION" --builder "$here/bin/reference_component_builder.py" \
+            --report_dir "$run/acquisition/reports"
+        phase construction -C "$here/conf/reference-build.config" run "$here/workflows/prepare_reference_databases.nf" \
+            --db_root "$DB_ROOT" --db_version "$DB_VERSION" --manager "$here/bin/database_manager.py" \
+            --builder "$here/bin/reference_component_builder.py" --profile_sif "$PROFILE_SIF" \
+            --report_dir "$run/construction/reports" --require_acquired true;;
+    *) fail 'Unrecognized reference route';;
+esac
+# Independently check sealed identity, snapshot manifest and generate bind plan.
+python3 -s "$here/bin/analysis_run.py" ready --alpine-dir "$here" --run "$run" > "$run/ready-status.json"
+source "$run/binds.env"
+# Resolve the actual analysis configuration before any profiling is permitted.
+"$NEXTFLOW_BIN" -C "$here/conf/pilot.config" config -profile alpine_pilot -flat "$repo" > "$run/provenance/nextflow-config.txt"
+python3 -s "$here/bin/analysis_run.py" config-check --alpine-dir "$here" --run "$run"
+phase mount-probe -C "$here/conf/integration-probe.config" run "$here/workflows/probe_pilot_mounts.nf" \
+    --bind_plan "$run/provenance/bind-plan.json" --probe_script "$here/bin/verify_pilot_mounts.py" \
+    --report_dir "$run/mount-probe/reports"
+python3 - "$run/mount-probe/reports/mount-probe.json" <<'PY'
+import json,sys
+with open(sys.argv[1]) as f: a=json.load(f)
+if a['status']!='passed' or not a['work_writable']: raise SystemExit('Mount probe did not pass')
+PY
+mode=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["mode"])' "$run/run-identity.json")
+if [[ $mode == integration_only ]]; then
+    echo 'LAUNCHER_INTEGRATION_PASSED (no biological profiling; ready reference; read-only mount probe passed)'
+    exit 0
+fi
+[[ $mode == profiling_only ]] || fail 'Unexpected run mode'
+# 006C-3 only: explicit profiling-only baseline, not final scientific workflow.
+python3 -s "$here/bin/analysis_run.py" verify --alpine-dir "$here" --run "$run"
+manager status > "$run/pre-analysis-status.json"
+python3 - "$run/pre-analysis-status.json" "$run/provenance/reference-status.json" <<'PY'
+import json,sys
+with open(sys.argv[1]) as f: a=json.load(f)
+with open(sys.argv[2]) as f: b=json.load(f)
+if a!=b or a['state']!='ready': raise SystemExit('Reference changed before analysis')
+PY
+phase analysis -C "$here/conf/pilot.config" run "$repo/main.nf" -profile alpine_pilot \
+    -params-file "$run/smoke.yaml" --samplesheet "$run/samplesheet.csv" --outdir "$run/results"
+echo 'PILOT_PROFILING_COMPLETED (baseline only; review outputs)'

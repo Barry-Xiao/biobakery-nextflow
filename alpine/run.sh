@@ -1,22 +1,27 @@
 #!/usr/bin/env bash
-# 006C-1: explicit preflight gate. No job submission or sample processing yet.
+# 006C-2: preflight or submit a gated profiling-only pilot.
 set -euo pipefail
 umask 077
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
 usage() {
     echo 'Usage: bash /absolute/@-free-alias/repo/alpine/run.sh --input SAMPLE.csv --preflight-only'
-    echo '006C-1 only inspects readiness. Job submission and smoke analysis remain gated until 006C-2.'
+    echo 'Or: --input SAMPLE.csv --profiling-only [--integration-only] [--outdir DIR] [--run-name NAME] [--reads-root DIR]'
+    echo 'Profiling-only requires already clean, non-sensitive pilot reads. Production QC and resume are not enabled.'
 }
 if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then usage; exit 0; fi
-sheet=; preflight=0
+sheet=; preflight=0; profiling=0; integration=0; run_args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --input) [[ $# -ge 2 && -z $sheet && $2 != --* ]] || fail 'Supply one --input SAMPLE.csv'; sheet=$2; shift 2;;
         --preflight-only) [[ $preflight == 0 ]] || fail 'Duplicate --preflight-only'; preflight=1; shift;;
+        --profiling-only) [[ $profiling == 0 ]] || fail 'Duplicate --profiling-only'; profiling=1; shift;;
+        --integration-only) [[ $integration == 0 ]] || fail 'Duplicate --integration-only'; integration=1; shift;;
+        --outdir|--run-name|--reads-root) [[ $# -ge 2 && $2 != --* ]] || fail "Missing value for $1"; run_args+=("$1" "$2"); shift 2;;
         *) usage >&2; fail "Unsupported argument: $1";;
     esac
 done
-[[ -n $sheet && $preflight == 1 ]] || { usage >&2; fail 'Explicit preflight-only mode required'; }
+[[ -n $sheet && $((preflight+profiling)) == 1 ]] || { usage >&2; fail 'Explicit preflight-only or profiling-only mode required'; }
+if [[ $preflight == 1 && ( $integration == 1 || ${#run_args[@]} != 0 ) ]]; then fail 'Run options require profiling-only'; fi
 # Preserve the logical @-free Alpine alias. Never use realpath on tool paths.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -L)
 [[ $here =~ ^/[A-Za-z0-9_./-]+$ ]] || fail 'Invoke the launcher through a verified absolute @-free Alpine alias'
@@ -30,6 +35,9 @@ unset PYTHONPATH PYTHONHOME
 command -v python3 >/dev/null || fail 'Host Python >=3.9 required'
 # No DB writes, even when absent; retain manager error and exit status.
 plan=$(python3 -s "$here/bin/launcher_preflight.py" --alpine-dir "$here" --input "$sheet")
+if [[ $profiling == 1 ]]; then
+    python3 -s "$here/bin/analysis_run.py" validate --alpine-dir "$here" --input "$sheet" "${run_args[@]}"
+fi
 # Validate actual host tools; do not submit any Slurm job. Isolate Nextflow's
 # version check from persistent work/cache and from @-containing module defaults.
 if ! type module >/dev/null 2>&1; then
@@ -47,11 +55,27 @@ command -v "$NEXTFLOW_BIN" >/dev/null || fail 'Nextflow executable unavailable'
 mkdir -p "$RUN_ROOT"
 scratch=$(mktemp -d "$RUN_ROOT/.preflight.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
+# Keep 006C-1 preflight fixture compatibility; production uses common runtime setup.
 export NXF_VER=25.10.2 NXF_HOME="$scratch/nxf-home" NXF_TEMP="$scratch/nxf-temp" NXF_WORK="$scratch/work"
-mkdir -p "$NXF_HOME" "$NXF_TEMP" "$NXF_WORK"
+export APPTAINER_CACHEDIR="$scratch/apptainer-cache" APPTAINER_TMPDIR="$scratch/apptainer-tmp"
+export TMPDIR="$scratch/tmp" TEMP="$scratch/tmp" TMP="$scratch/tmp"
+mkdir -p "$NXF_HOME" "$NXF_TEMP" "$NXF_WORK" "$APPTAINER_CACHEDIR" "$APPTAINER_TMPDIR" "$TMPDIR"
 (cd "$scratch" && "$NEXTFLOW_BIN" -version) > "$scratch/nextflow.version.txt" 2>&1 || { cat "$scratch/nextflow.version.txt" >&2; fail 'Nextflow version check failed'; }
 grep -Eq 'version 25\.10\.2([[:space:]]|$)' "$scratch/nextflow.version.txt" || { cat "$scratch/nextflow.version.txt" >&2; fail 'Unexpected Nextflow version'; }
 cat "$scratch/nextflow.version.txt" >&2
 apptainer --version >&2
 printf '%s\n' "$plan"
-echo 'LAUNCHER_PREFLIGHT_PASSED (no job submitted; no references changed; analysis gated)'
+if [[ $preflight == 1 ]]; then
+    echo 'LAUNCHER_PREFLIGHT_PASSED (no job submitted; no references changed; analysis gated)'
+    exit 0
+fi
+if [[ $integration == 1 ]]; then run_args+=(--integration-only); fi
+run=$(printf '%s\n' "$plan" | python3 -s "$here/bin/analysis_run.py" create --alpine-dir "$here" --input "$sheet" "${run_args[@]}")
+printf 'Analysis run directory: %s\n' "$run"
+# Do not export temporary preflight directories to the controller; it initializes
+# all runtime paths after loading modules, using the saved nonsecret settings.
+unset TMPDIR TEMP TMP NXF_HOME NXF_TEMP NXF_WORK APPTAINER_CACHEDIR APPTAINER_TMPDIR
+sbatch --job-name=bb_pilot --account="$SLURM_ACCOUNT" --partition="$SLURM_PARTITION" \
+    --qos="$SLURM_LONG_QOS" --cpus-per-task="$CONTROLLER_CPUS" --mem="$CONTROLLER_MEM" --time="$CONTROLLER_TIME" \
+    --output="$run/controller-%j.out" --error="$run/controller-%j.err" \
+    "$here/bin/controller.sh" "$here" "$run"
