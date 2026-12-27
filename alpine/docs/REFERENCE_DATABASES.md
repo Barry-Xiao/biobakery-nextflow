@@ -33,27 +33,44 @@ separate sealing task. Only JSON task reports enter the Nextflow output cache.
 
 The release-wide manager lock requires serialized construction (maxForks=1,
 queueSize=1); it is separate from the two-task source acquisition workflow.
-Resource requests for the first build (not yet benchmarked):
+Benchmark-based resource requests (006B-3; not yet validated at these limits):
 
 | Task | CPUs | Memory | Walltime | Default QoS |
 | --- | ---: | ---: | ---: | --- |
-| MetaPhlAn | 4 | 32 GB | 8 h | cpu-normal |
-| ChocoPhlAn | 2 | 8 GB | 8 h | cpu-normal |
-| UniRef90 | 2 | 8 GB | 8 h | cpu-normal |
-| Utility mapping | 2 | 4 GB | 4 h | cpu-normal |
-| Host index | 32 | 120 GB | 72 h | cpu-long |
-| Sealing | 2 | 4 GB | 8 h | cpu-normal |
-| Controller | 2 | 8 GB | 7 d | cpu-long |
+| MetaPhlAn | 4 | 32 GB | 30 min | cpu-normal |
+| ChocoPhlAn | 1 | 7 GB | 90 min | cpu-normal |
+| UniRef90 | 1 | 7 GB | 30 min | cpu-normal |
+| Utility mapping | 1 | 7 GB | 30 min | cpu-normal |
+| Host index | 32 | 80 GB | 2 h | cpu-normal |
+| Sealing | 1 | 1 GB | 1 h | cpu-normal |
+| Controller | 2 | 4 GB | 7 d | cpu-long |
 
-Short tasks use `SLURM_QOS` (default `cpu-normal`); the host index and 7-day
-controller use `SLURM_LONG_QOS` (default `cpu-long`). Alpine rejects `cpu-long`
-requests of 24 h or less (submission error 19). Do not run overlapping builds.
-Extraction and integrity checks are predominantly serial/I/O-bound. Keep the
-host index allocation unchanged until its first real build is measured. Use
-Slurm accounting (including batch steps) to compare actual resource use with
-requests, e.g. `sacct -j JOBID --format=JobID,JobName,State,AllocCPUS,ReqMem,MaxRSS,Elapsed,Timelimit,TotalCPU`.
-These limits affect database construction only, not source acquisition or
-sample-analysis concurrency.
+All construction/sealing tasks use `SLURM_QOS` (default `cpu-normal`); only
+the seven-day controller uses `SLURM_LONG_QOS` (default `cpu-long`). Alpine
+rejects `cpu-long` requests of 24 h or less (submission error 19). Do not run
+overlapping builds.
+
+These defaults use the successful Alpine build (controller 38509839, host
+38518206). Host construction took 46m33s with 32 threads and sampled batch
+MaxRSS 37.78 GiB; its eligible-to-start wait was 34h11m59s. Retain 32 threads
+and allow about twice observed memory and walltime, rounded upward. MetaPhlAn
+keeps its proven 4 threads and 32 GB (sampled peak 20.24 GiB). Smaller-memory
+tasks use approximately four times sampled peak, rounded upward, with a 1 GB
+minimum for sealing. Walltimes allow at least twice observed execution time,
+rounded upward; mostly serial tasks use one CPU. If changing genuinely
+parallel thread counts, adjust expected runtime before applying the walltime
+margin. Controller resources separately account for Java and queue waiting.
+Memory-based CPU allocation on Alpine can exceed the explicit thread request.
+
+This is one benchmark using previously audited local archives, not a runtime
+or memory guarantee. The direct-download fallback shares the construction
+job's walltime today; slow or unavailable downloads may exceed the tuned
+limits. Separate acquisition budgets are needed in the production integration
+before treating these limits as fresh-install defaults. Use Slurm accounting
+(including batch steps), e.g. `sacct -j JOBID --format=JobID,JobName,State,AllocCPUS,ReqMem,MaxRSS,Elapsed,Timelimit,TotalCPU`.
+No reference lock, software lock, scientific options, source checksums,
+manager/builder logic or concurrency is changed. A valid sealed v1 does not
+need to be rebuilt. These settings do not change sample-analysis resources.
 
 Sources are copied into each manager staging bundle from the audited cache
 without hardlinks and rehashed before use. This intentionally retains an

@@ -21,7 +21,7 @@ DB_VERSION=${DB_VERSION:-v1}
 [[ ${NXF_VER:-25.10.2} == 25.10.2 && ${NEXTFLOW_MODULE:-nextflow/25.10.2} == nextflow/25.10.2 ]] || fail 'Use tested Nextflow module and NXF_VER=25.10.2'
 for p in "$DB_ROOT" "$RUN_ROOT" "$PROFILE_SIF"; do safe_path "$p"; done
 [[ -r $PROFILE_SIF && -r $PROFILE_SIF.sha256 ]] || fail 'Missing profiling SIF or SHA256 sidecar'
-# Long QoS is reserved for the controller and host index (>24 h).
+# Long QoS is reserved for the seven-day controller (>24 h).
 export REFERENCE_QOS=${SLURM_LONG_QOS:-cpu-long}
 export REFERENCE_NORMAL_QOS=${SLURM_QOS:-cpu-normal}
 export PYTHONNOUSERSITE=1
@@ -34,7 +34,7 @@ if [[ $controller == 0 ]]; then
     safe_path "$run"
     printf 'Reference build run directory: %s\n' "$run"
     sbatch --job-name=bb_ref_build --account="$SLURM_ACCOUNT" --partition="$SLURM_PARTITION" \
-        --qos="$REFERENCE_QOS" --cpus-per-task=2 --mem=8G --time=7-00:00:00 \
+        --qos="$REFERENCE_QOS" --cpus-per-task=2 --mem=4G --time=7-00:00:00 \
         --output="$run/controller-%j.out" --error="$run/controller-%j.err" \
         "$here/bin/run_reference_build.sh" --controller "$here" "$run"
     exit
