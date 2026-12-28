@@ -86,8 +86,13 @@ esac
 # Independently check sealed identity, snapshot manifest and generate bind plan.
 python3 -s "$here/bin/analysis_run.py" ready --alpine-dir "$here" --run "$run" > "$run/ready-status.json"
 source "$run/binds.env"
+mode=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["mode"])' "$run/run-identity.json")
+profile=alpine_pilot; params_file=smoke.yaml
+if [[ $mode == functional_pilot ]]; then
+    profile=alpine_functional_pilot; params_file=functional-pilot.yaml
+fi
 # Resolve the actual analysis configuration before any profiling is permitted.
-"$NEXTFLOW_BIN" -C "$here/conf/pilot.config" config -profile alpine_pilot -flat "$repo" > "$run/provenance/nextflow-config.txt"
+"$NEXTFLOW_BIN" -C "$here/conf/pilot.config" config -profile "$profile" -flat "$repo" > "$run/provenance/nextflow-config.txt"
 python3 -s "$here/bin/analysis_run.py" config-check --alpine-dir "$here" --run "$run"
 phase mount-probe -C "$here/conf/integration-probe.config" run "$here/workflows/probe_pilot_mounts.nf" \
     --bind_plan "$run/provenance/bind-plan.json" --probe_script "$here/bin/verify_pilot_mounts.py" \
@@ -97,13 +102,12 @@ import json,sys
 with open(sys.argv[1]) as f: a=json.load(f)
 if a['status']!='passed' or not a['work_writable']: raise SystemExit('Mount probe did not pass')
 PY
-mode=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["mode"])' "$run/run-identity.json")
 if [[ $mode == integration_only ]]; then
     echo 'LAUNCHER_INTEGRATION_PASSED (no biological profiling; ready reference; read-only mount probe passed)'
     exit 0
 fi
-[[ $mode == profiling_only ]] || fail 'Unexpected run mode'
-# 006C-3 only: explicit profiling-only baseline, not final scientific workflow.
+[[ $mode == profiling_only || $mode == functional_pilot ]] || fail 'Unexpected run mode'
+# Explicit clean-read pilot only, not final scientific workflow.
 python3 -s "$here/bin/analysis_run.py" verify --alpine-dir "$here" --run "$run"
 manager status > "$run/pre-analysis-status.json"
 python3 - "$run/pre-analysis-status.json" "$run/provenance/reference-status.json" <<'PY'
@@ -112,6 +116,14 @@ with open(sys.argv[1]) as f: a=json.load(f)
 with open(sys.argv[2]) as f: b=json.load(f)
 if a!=b or a['state']!='ready': raise SystemExit('Reference changed before analysis')
 PY
-phase analysis -C "$here/conf/pilot.config" run "$repo/main.nf" -profile alpine_pilot \
-    -params-file "$run/smoke.yaml" --samplesheet "$run/samplesheet.csv" --outdir "$run/results"
-echo 'PILOT_PROFILING_COMPLETED (baseline only; review outputs)'
+phase analysis -C "$here/conf/pilot.config" run "$repo/main.nf" -profile "$profile" \
+    -params-file "$run/$params_file" --samplesheet "$run/samplesheet.csv" --outdir "$run/results"
+if [[ $mode == functional_pilot ]]; then
+    phase functional-tables -C "$here/conf/functional-tables.config" run "$here/workflows/functional_tables.nf" \
+        --run_dir "$run" --script "$here/bin/functional_tables.py" --utility_dir "$UTILITY_DB" \
+        --outdir "$run/results"
+    test -s "$run/results/functional_humann_3.9/validation.json" || fail 'Functional output validation report missing'
+    echo 'FUNCTIONAL_PILOT_COMPLETED (preliminary; HUMAnN coverage limitation documented)'
+else
+    echo 'PILOT_PROFILING_COMPLETED (baseline only; review outputs)'
+fi

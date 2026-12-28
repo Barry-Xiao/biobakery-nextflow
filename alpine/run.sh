@@ -5,23 +5,25 @@ umask 077
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
 usage() {
     echo 'Usage: bash /absolute/@-free-alias/repo/alpine/run.sh --input SAMPLE.csv --preflight-only'
-    echo 'Or: --input SAMPLE.csv --profiling-only [--integration-only] [--outdir DIR] [--run-name NAME] [--reads-root DIR]'
+    echo 'Or: --input SAMPLE.csv --profiling-only [--integration-only | --functional-pilot] [--outdir DIR] [--run-name NAME] [--reads-root DIR]'
     echo 'Profiling-only requires already clean, non-sensitive pilot reads. Production QC and resume are not enabled.'
 }
 if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then usage; exit 0; fi
-sheet=; preflight=0; profiling=0; integration=0; run_args=()
+sheet=; preflight=0; profiling=0; integration=0; functional=0; run_args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --input) [[ $# -ge 2 && -z $sheet && $2 != --* ]] || fail 'Supply one --input SAMPLE.csv'; sheet=$2; shift 2;;
         --preflight-only) [[ $preflight == 0 ]] || fail 'Duplicate --preflight-only'; preflight=1; shift;;
         --profiling-only) [[ $profiling == 0 ]] || fail 'Duplicate --profiling-only'; profiling=1; shift;;
+        --functional-pilot) [[ $functional == 0 ]] || fail 'Duplicate --functional-pilot'; functional=1; shift;;
         --integration-only) [[ $integration == 0 ]] || fail 'Duplicate --integration-only'; integration=1; shift;;
         --outdir|--run-name|--reads-root) [[ $# -ge 2 && $2 != --* ]] || fail "Missing value for $1"; run_args+=("$1" "$2"); shift 2;;
         *) usage >&2; fail "Unsupported argument: $1";;
     esac
 done
 [[ -n $sheet && $((preflight+profiling)) == 1 ]] || { usage >&2; fail 'Explicit preflight-only or profiling-only mode required'; }
-if [[ $preflight == 1 && ( $integration == 1 || ${#run_args[@]} != 0 ) ]]; then fail 'Run options require profiling-only'; fi
+if [[ $preflight == 1 && ( $integration == 1 || $functional == 1 || ${#run_args[@]} != 0 ) ]]; then fail 'Run options require profiling-only'; fi
+[[ $((functional+integration)) -le 1 ]] || fail 'Choose integration-only or functional-pilot, not both'
 # Preserve the logical @-free Alpine alias. Never use realpath on tool paths.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -L)
 [[ $here =~ ^/[A-Za-z0-9_./-]+$ ]] || fail 'Invoke the launcher through a verified absolute @-free Alpine alias'
@@ -70,6 +72,7 @@ if [[ $preflight == 1 ]]; then
     exit 0
 fi
 if [[ $integration == 1 ]]; then run_args+=(--integration-only); fi
+if [[ $functional == 1 ]]; then run_args+=(--functional-pilot); fi
 run=$(printf '%s\n' "$plan" | python3 -s "$here/bin/analysis_run.py" create --alpine-dir "$here" --input "$sheet" "${run_args[@]}")
 printf 'Analysis run directory: %s\n' "$run"
 # Do not export temporary preflight directories to the controller; it initializes

@@ -22,6 +22,7 @@ class PilotTests(unittest.TestCase):
         tmp=safe_temporary_directory(); self.addCleanup(tmp.cleanup); self.base=Path(tmp.name)
         self.repo=self.base/'repo'; self.here=self.repo/'alpine'; locks=self.here/'conf/references'; locks.mkdir(parents=True)
         shutil.copyfile(BASE/'conf/smoke.yaml',self.here/'conf/smoke.yaml')
+        shutil.copyfile(BASE/'conf/functional-pilot.yaml',self.here/'conf/functional-pilot.yaml')
         components={}
         for name in ('metaphlan','host','chocophlan','uniref90','utility_mapping'):
             components[name]={'path':'references/'+name,'version':'toy','required':['index.bin'],
@@ -52,6 +53,17 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(a.parent,parent); self.assertNotEqual(a,b); self.assertTrue(a.name.startswith('demo_'))
         self.assertEqual(ar.verify(a,self.here)['mode'],'integration_only'); self.assertEqual((a/'samplesheet.csv').read_bytes(),self.sheet.read_bytes())
         self.assertFalse(self.m.root.exists()); self.assertEqual(list(self.raw.iterdir()),[self.read])
+
+    def test_functional_pilot_snapshot(self):
+        run=self.create(functional_pilot=True)
+        identity=ar.verify(run,self.here)
+        self.assertEqual(identity['mode'],'functional_pilot')
+        self.assertIn('functional-pilot.yaml',identity['files'])
+        self.assertFalse((run/'smoke.yaml').exists())
+        self.assertIn('--nucleotide-subject-coverage-threshold 50',(run/'functional-pilot.yaml').read_text())
+        (run/'functional-pilot.yaml').write_text('modified')
+        with self.assertRaisesRegex(lp.PreflightError,'Run input changed'): ar.verify(run,self.here)
+        with self.assertRaisesRegex(lp.PreflightError,'Conflicting pilot modes'): self.create(integration_only=True,functional_pilot=True)
 
     def test_raw_path_and_symlink_protection(self):
         alias=self.base/'alias'; alias.symlink_to(self.raw,target_is_directory=True)

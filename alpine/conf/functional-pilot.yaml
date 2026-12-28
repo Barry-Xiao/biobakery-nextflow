@@ -1,0 +1,53 @@
+# 007A functional-method pilot. Already host-depleted public test reads only.
+# Taxonomy remains rel_ab for HUMAnN; research read-stat profile follows in 007B.
+# Original HUMAnN 3.9 retains the documented coverage bug.
+workflow: mgx
+run_qc: false
+run_taxonomic_profiling: true
+run_functional_profiling: true
+run_viral_profiling: false
+run_strain_profiling: false
+run_vis: false
+run_stats: false
+check_inputs: true
+fail_on_bad_inputs: true
+# 4.1.1 uses the historical --bowtie2db and --bowtie2out flags.
+metaphlan_version: metaphlan_v3
+metaphlan_index: mpa_vJun23_CHOCOPhlAnSGB_202403
+# HUMAnN 3 expects relative abundance as the last column.
+metaphlan_analysis_type: rel_ab
+metaphlan_options: >-
+  --offline
+  --bowtie2_exe /opt/bb/bin/bowtie2
+  --bowtie2_build /opt/bb/bin/bowtie2-build
+metaphlan_read_min_len: 70
+# Upstream label, not a software version: actual installed binary must be 3.9.
+humann_version: humann_v37
+# HUMAnN 3.9 expects directories rather than executable paths.
+humann_options: >-
+  --bowtie2 /opt/bb/bin
+  --diamond /opt/bb/bin
+  --prescreen-threshold 0.01
+  --bowtie-options=--very-sensitive
+  --nucleotide-identity-threshold 0
+  --nucleotide-query-coverage-threshold 90
+  --nucleotide-subject-coverage-threshold 50
+  --translated-alignment diamond
+  --translated-identity-threshold 80
+  --translated-query-coverage-threshold 90
+  --translated-subject-coverage-threshold 50
+  --evalue 1.0
+  --search-mode uniref90
+  --pathways metacyc
+  --minpath on
+  --gap-fill on
+  --xipe off
+  --output-format tsv
+  --o-log humann-effective.log
+humann_bypass_prescreen: false
+humann_bypass_nucleotide_search: false
+humann_save_unaligned_reads: false
+run_humann_regroup: false
+humann_regroups: []
+run_humann_rename: false
+run_humann_merge: true

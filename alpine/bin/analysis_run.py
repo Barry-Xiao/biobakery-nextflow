@@ -20,8 +20,10 @@ SETTINGS = ('DB_ROOT','DB_VERSION','RUN_ROOT','PROFILE_SIF','SLURM_ACCOUNT',
             'SLURM_PARTITION','SLURM_QOS','SLURM_LONG_QOS','CONTROLLER_TIME',
             'CONTROLLER_CPUS','CONTROLLER_MEM','QUEUE_SIZE','NEXTFLOW_MODULE',
             'NEXTFLOW_BIN','NXF_VER','BIND_ROOTS')
-FILES = ('samplesheet.csv','smoke.yaml','reference-lock.yaml','settings.env','input-paths.json','initial-status.json')
+FILES = ('samplesheet.csv','reference-lock.yaml','settings.env','input-paths.json','initial-status.json')
 
+
+PROFILES = {'integration_only':'smoke.yaml','profiling_only':'smoke.yaml','functional_pilot':'functional-pilot.yaml'}
 
 def need(test, msg):
     lp.require(test,msg)
@@ -92,7 +94,10 @@ def validate_paths(env,here,sheet,outdir=None,reads_root=None):
     return parent,reads,raw
 
 
-def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integration_only=False):
+def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integration_only=False,functional_pilot=False):
+    need(not (integration_only and functional_pilot),'Conflicting pilot modes')
+    mode='functional_pilot' if functional_pilot else 'integration_only' if integration_only else 'profiling_only'
+    profile=PROFILES[mode]
     parent,reads,raw=validate_paths(env,here,sheet,outdir,reads_root)
     here=Path(here); repo=here.parent; sheet=Path(sheet)
     name=name or 'pilot'
@@ -104,13 +109,13 @@ def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integrat
     shutil.copyfile(sheet,run/'samplesheet.csv')
     need(lp.check_sheet.validate(run/'samplesheet.csv')==initial['sample_count'],'Sample sheet changed during submission')
     need(input_paths(run/'samplesheet.csv',reads_root)==(reads,raw),'Input paths changed during submission')
-    shutil.copyfile(here/'conf/smoke.yaml',run/'smoke.yaml')
+    shutil.copyfile(here/'conf'/profile,run/profile)
     shutil.copyfile(here/'conf/references/v1.yaml',run/'reference-lock.yaml')
     (run/'settings.env').write_text(''.join(f'export {k}={shlex.quote(env.get(k,"v1" if k=="DB_VERSION" else ""))}\n' for k in SETTINGS))
     db.atomic_json(run/'input-paths.json',{'reads':[str(p) for p in reads],'roots':sorted(map(str,raw)),'reads_root':reads_root})
     db.atomic_json(run/'initial-status.json',initial)
-    db.atomic_json(run/'run-identity.json',{'commit':commit,'repo':str(repo),'mode':'integration_only' if integration_only else 'profiling_only',
-        'files':{f:db.hash_file(run/f) for f in FILES}})
+    db.atomic_json(run/'run-identity.json',{'commit':commit,'repo':str(repo),'mode':mode,
+        'files':{f:db.hash_file(run/f) for f in (*FILES,profile)}})
     need(db.hash_file(run/'reference-lock.yaml')==initial['reference']['lock_sha256'],'Lock changed during submission')
     print(run)
 
@@ -118,7 +123,7 @@ def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integrat
 def verify(run,here):
     identity=db.read_json(run/'run-identity.json')[0]
     need(identity['repo']==str(here.parent) and identity['commit']==git_commit(here.parent),'Workflow revision changed; use a fresh run')
-    need(set(identity['files'])==set(FILES),'Invalid run identity')
+    need(identity['mode'] in PROFILES and set(identity['files'])==set((*FILES,PROFILES[identity['mode']])),'Invalid run identity')
     for name,sha in identity['files'].items():
         need(db.hash_file(run/name)==sha,f'Run input changed: {name}')
     need(db.hash_file(here/'conf/references/v1.yaml')==db.hash_file(run/'reference-lock.yaml'),'Reference lock changed')
@@ -185,11 +190,11 @@ def check_config(run,env):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=['validate','create','verify','ready','config-check']); p.add_argument('--alpine-dir',required=True); p.add_argument('--input'); p.add_argument('--outdir'); p.add_argument('--run-name'); p.add_argument('--reads-root'); p.add_argument('--run'); p.add_argument('--integration-only',action='store_true'); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=['validate','create','verify','ready','config-check']); p.add_argument('--alpine-dir',required=True); p.add_argument('--input'); p.add_argument('--outdir'); p.add_argument('--run-name'); p.add_argument('--reads-root'); p.add_argument('--run'); p.add_argument('--integration-only',action='store_true'); p.add_argument('--functional-pilot',action='store_true'); a=p.parse_args()
     try:
         here=Path(a.alpine_dir)
         if a.action=='validate': validate_paths(os.environ,here,Path(a.input),a.outdir,a.reads_root)
-        elif a.action=='create': create(os.environ,here,Path(a.input),json.load(sys.stdin),a.outdir,a.run_name,a.reads_root,a.integration_only)
+        elif a.action=='create': create(os.environ,here,Path(a.input),json.load(sys.stdin),a.outdir,a.run_name,a.reads_root,a.integration_only,a.functional_pilot)
         elif a.action=='verify': verify(Path(a.run),here)
         elif a.action=='ready': ready(Path(a.run),here,os.environ)
         else: check_config(Path(a.run),os.environ)
