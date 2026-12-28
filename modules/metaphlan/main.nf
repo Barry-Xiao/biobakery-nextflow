@@ -22,6 +22,8 @@ process metaphlan {
     tuple val(db), val(sample), path("${sample}_${db.metaphlan_index}_bowtie2.tsv"),   emit: bowtie2
     tuple val(db), val(sample), path("${sample}_${db.metaphlan_index}.sam"),            emit: sam
     tuple val(db), val(sample), path("${sample}_${db.metaphlan_index}.sam.bz2"),        emit: sam_bzip
+    // Optional native replay; legacy profiles and downstream channels stay unchanged.
+    tuple val(db), val(sample), path("${sample}_${db.metaphlan_index}_research.tsv"), path("${sample}_${db.metaphlan_index}_research.json"), emit: research, optional: true
     tuple val(db), val(sample), path('strain_markers/*'), emit: markers, optional: true
     tuple val("${task.process}"), val('metaphlan'), eval('metaphlan --version 2>&1 | head -1 | sed "s/^MetaPhlAn version //"'), topic: versions
 
@@ -40,6 +42,30 @@ process metaphlan {
     def mapout_arg = legacy_cli
                     ? "--bowtie2out ${sample}_${db.metaphlan_index}_bowtie2.tsv"
                     : "--mapout ${sample}_${db.metaphlan_index}_bowtie2.tsv"
+    def research_enabled = task.ext.get('research_profile') == true
+    if (research_enabled && (!legacy_cli || params.metaphlan_analysis_type != 'rel_ab')) {
+        error 'Research replay requires the legacy MetaPhlAn CLI and native rel_ab profile'
+    }
+    def research_commands = research_enabled ? """
+    primary_seconds=\$((SECONDS - primary_start))
+    replay_start=\$SECONDS
+    metaphlan '${sample}_${db.metaphlan_index}_bowtie2.tsv' \\
+        --input_type bowtie2out \\
+        -o '${sample}_${db.metaphlan_index}_research.tsv' \\
+        -t rel_ab_w_read_stats --unclassified_estimation \\
+        --read_min_len ${params.metaphlan_read_min_len} \\
+        --nproc ${task.cpus} \\
+        $db_arg \\
+        $extra_args
+    replay_seconds=\$((SECONDS - replay_start))
+    /opt/bb/bin/python -s '${projectDir}/alpine/bin/taxonomy_replay.py' verify \\
+        --sample '${sample}' --index '${db.metaphlan_index}' \\
+        --mapping '${sample}_${db.metaphlan_index}_bowtie2.tsv' \\
+        --humann '${sample}_${db.metaphlan_index}_profile.tsv' \\
+        --research '${sample}_${db.metaphlan_index}_research.tsv' \\
+        --primary-seconds "\$primary_seconds" --replay-seconds "\$replay_seconds" \\
+        --report '${sample}_${db.metaphlan_index}_research.json'
+    """ : ''
     // Reuse the already-initialized image/database and uncompressed SAM. Each
     // invocation still handles one sample; this does not introduce batching.
     def marker_commands = db.strain_enabled ? """
@@ -60,6 +86,7 @@ process metaphlan {
     """ : ''
     """
     ${task.ext.get('reference_check') ?: ''}
+    primary_start=\$SECONDS
     metaphlan $kneads \\
         --input_type fastq \\
         -o ${sample}_${db.metaphlan_index}_profile.tsv \\
@@ -71,6 +98,7 @@ process metaphlan {
         $db_arg \\
         $extra_args
 
+    ${research_commands}
     ${marker_commands}
 
     bzip2 -c -- '${sample}_${db.metaphlan_index}.sam' > '${sample}_${db.metaphlan_index}.sam.bz2'

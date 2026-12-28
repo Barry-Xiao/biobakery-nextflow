@@ -1,5 +1,5 @@
 # 007A functional-method pilot. Already host-depleted public test reads only.
-# Taxonomy remains rel_ab for HUMAnN; research read-stat profile follows in 007B.
+# Native rel_ab for HUMAnN; research replay enabled by alpine_functional_pilot.
 # Original HUMAnN 3.9 retains the documented coverage bug.
 workflow: mgx
 run_qc: false

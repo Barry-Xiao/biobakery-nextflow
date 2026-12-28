@@ -119,6 +119,9 @@ PY
 phase analysis -C "$here/conf/pilot.config" run "$repo/main.nf" -profile "$profile" \
     -params-file "$run/$params_file" --samplesheet "$run/samplesheet.csv" --outdir "$run/results"
 if [[ $mode == functional_pilot ]]; then
+    python3 -s "$here/bin/taxonomy_replay.py" merge --run "$run"
+    test -s "$run/results/taxonomy_metaphlan_4.1.1/validation.json" || fail 'Taxonomic validation report missing'
+    echo 'TAXONOMIC_PILOT_COMPLETED (one mapping; two native profiles)'
     phase functional-tables -C "$here/conf/functional-tables.config" run "$here/workflows/functional_tables.nf" \
         --run_dir "$run" --script "$here/bin/functional_tables.py" --utility_dir "$UTILITY_DB" \
         --outdir "$run/results"
