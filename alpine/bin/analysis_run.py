@@ -23,7 +23,10 @@ SETTINGS = ('DB_ROOT','DB_VERSION','RUN_ROOT','PROFILE_SIF','SLURM_ACCOUNT',
 FILES = ('samplesheet.csv','reference-lock.yaml','settings.env','input-paths.json','initial-status.json')
 
 
-PROFILES = {'integration_only':'smoke.yaml','profiling_only':'smoke.yaml','functional_pilot':'functional-pilot.yaml','preprocessing_pilot':'preprocessing-pilot.json'}
+PROFILES = {'integration_only':'smoke.yaml','profiling_only':'smoke.yaml','functional_pilot':'functional-pilot.yaml','preprocessing_pilot':'preprocessing-pilot.json','integrated_pilot':'functional-pilot.yaml'}
+
+def profiles(mode):
+    return (PROFILES[mode], 'preprocessing-pilot.json') if mode=='integrated_pilot' else (PROFILES[mode],)
 
 def need(test, msg):
     lp.require(test,msg)
@@ -101,13 +104,12 @@ def qc_image(env,here,parent,raw):
     return {'preprocess_sif':str(image),'preprocess_sif_sha256':lp.image_identity(image)}
 
 
-def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integration_only=False,functional_pilot=False,preprocessing_pilot=False):
-    need(sum((integration_only,functional_pilot,preprocessing_pilot))<=1,'Conflicting pilot modes')
-    mode='preprocessing_pilot' if preprocessing_pilot else 'functional_pilot' if functional_pilot else 'integration_only' if integration_only else 'profiling_only'
-    profile=PROFILES[mode]
+def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integration_only=False,functional_pilot=False,preprocessing_pilot=False,integrated_pilot=False):
+    need(sum((integration_only,functional_pilot,preprocessing_pilot,integrated_pilot))<=1,'Conflicting pilot modes')
+    mode='integrated_pilot' if integrated_pilot else 'preprocessing_pilot' if preprocessing_pilot else 'functional_pilot' if functional_pilot else 'integration_only' if integration_only else 'profiling_only'
     parent,reads,raw=validate_paths(env,here,sheet,outdir,reads_root)
     here=Path(here); repo=here.parent; sheet=Path(sheet)
-    if preprocessing_pilot:
+    if preprocessing_pilot or integrated_pilot:
         initial=initial | qc_image(env,here,parent,raw)
     name=name or 'pilot'
     need(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',name) is not None,'Unsafe --run-name')
@@ -118,13 +120,14 @@ def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integrat
     shutil.copyfile(sheet,run/'samplesheet.csv')
     need(lp.check_sheet.validate(run/'samplesheet.csv')==initial['sample_count'],'Sample sheet changed during submission')
     need(input_paths(run/'samplesheet.csv',reads_root)==(reads,raw),'Input paths changed during submission')
-    shutil.copyfile(here/'conf'/profile,run/profile)
+    for profile in profiles(mode):
+        shutil.copyfile(here/'conf'/profile,run/profile)
     shutil.copyfile(here/'conf/references/v1.yaml',run/'reference-lock.yaml')
     (run/'settings.env').write_text(''.join(f'export {k}={shlex.quote(env.get(k,"v1" if k=="DB_VERSION" else ""))}\n' for k in SETTINGS))
     db.atomic_json(run/'input-paths.json',{'reads':[str(p) for p in reads],'roots':sorted(map(str,raw)),'reads_root':reads_root})
     db.atomic_json(run/'initial-status.json',initial)
     db.atomic_json(run/'run-identity.json',{'commit':commit,'repo':str(repo),'mode':mode,
-        'files':{f:db.hash_file(run/f) for f in (*FILES,profile)}})
+        'files':{f:db.hash_file(run/f) for f in (*FILES,*profiles(mode))}})
     need(db.hash_file(run/'reference-lock.yaml')==initial['reference']['lock_sha256'],'Lock changed during submission')
     print(run)
 
@@ -132,7 +135,7 @@ def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integrat
 def verify(run,here):
     identity=db.read_json(run/'run-identity.json')[0]
     need(identity['repo']==str(here.parent) and identity['commit']==git_commit(here.parent),'Workflow revision changed; use a fresh run')
-    need(identity['mode'] in PROFILES and set(identity['files'])==set((*FILES,PROFILES[identity['mode']])),'Invalid run identity')
+    need(identity['mode'] in PROFILES and set(identity['files'])==set((*FILES,*profiles(identity['mode']))),'Invalid run identity')
     for name,sha in identity['files'].items():
         need(db.hash_file(run/name)==sha,f'Run input changed: {name}')
     need(db.hash_file(here/'conf/references/v1.yaml')==db.hash_file(run/'reference-lock.yaml'),'Reference lock changed')
@@ -206,13 +209,13 @@ def check_config(run,env,qc=False):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=['validate','create','verify','ready','config-check','qc-image-check','qc-config-check']); p.add_argument('--alpine-dir',required=True); p.add_argument('--input'); p.add_argument('--outdir'); p.add_argument('--run-name'); p.add_argument('--reads-root'); p.add_argument('--run'); p.add_argument('--integration-only',action='store_true'); p.add_argument('--functional-pilot',action='store_true'); p.add_argument('--preprocessing-pilot',action='store_true'); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=['validate','create','verify','ready','config-check','qc-image-check','qc-config-check']); p.add_argument('--alpine-dir',required=True); p.add_argument('--input'); p.add_argument('--outdir'); p.add_argument('--run-name'); p.add_argument('--reads-root'); p.add_argument('--run'); p.add_argument('--integration-only',action='store_true'); p.add_argument('--functional-pilot',action='store_true'); p.add_argument('--preprocessing-pilot',action='store_true'); p.add_argument('--integrated-pilot',action='store_true'); a=p.parse_args()
     try:
         here=Path(a.alpine_dir)
         if a.action=='validate':
             parent,_,raw=validate_paths(os.environ,here,Path(a.input),a.outdir,a.reads_root)
-            if a.preprocessing_pilot: qc_image(os.environ,here,parent,raw)
-        elif a.action=='create': create(os.environ,here,Path(a.input),json.load(sys.stdin),a.outdir,a.run_name,a.reads_root,a.integration_only,a.functional_pilot,a.preprocessing_pilot)
+            if a.preprocessing_pilot or a.integrated_pilot: qc_image(os.environ,here,parent,raw)
+        elif a.action=='create': create(os.environ,here,Path(a.input),json.load(sys.stdin),a.outdir,a.run_name,a.reads_root,a.integration_only,a.functional_pilot,a.preprocessing_pilot,a.integrated_pilot)
         elif a.action=='verify': verify(Path(a.run),here)
         elif a.action=='ready': ready(Path(a.run),here,os.environ)
         elif a.action=='qc-image-check': check_qc_image(Path(a.run),here,os.environ)

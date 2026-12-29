@@ -179,6 +179,10 @@ def build(run, utility, out, execute=command):
               'regrouping':{'ko':'locked map_ko_uniref90.txt.gz', 'ec':'locked map_level4ec_uniref90.txt.gz',
                             'reactions':'HUMAnN 3.9 bundled uniref90_rxn'},
               'samples':{}, 'merged_files':{}, 'utility_mapping_sha256':{f:sha(utility/f) for f in ('map_ko_uniref90.txt.gz','map_level4ec_uniref90.txt.gz')}}
+    if (run/'run-identity.json').is_file() and json.loads((run/'run-identity.json').read_text())['mode']=='integrated_pilot':
+        from profile_handoff import verify
+        handoff = verify(run)
+        (out/'profile_handoff.json').write_text(json.dumps(handoff,indent=2)+'\n')
     for sample in ids:
         temp = scratch/sample; temp.mkdir()
         dest = out/'per_sample'/sample; dest.mkdir()

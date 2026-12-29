@@ -80,6 +80,18 @@ class PilotTests(unittest.TestCase):
         with self.assertRaisesRegex(lp.PreflightError,'QC image changed'): ar.check_qc_image(run,self.here,self.env)
         with self.assertRaisesRegex(lp.PreflightError,'Conflicting pilot modes'): self.create(preprocessing_pilot=True,functional_pilot=True)
 
+    def test_integrated_pilot_snapshots_both_profiles(self):
+        qc=self.base/'qc.sif'; qc.write_bytes(b'qc'); Path(str(qc)+'.sha256').write_text(hashlib.sha256(b'qc').hexdigest()+'  qc.sif\n')
+        self.env['PREPROCESS_SIF']=str(qc)
+        run=self.create(integrated_pilot=True)
+        identity=ar.verify(run,self.here)
+        self.assertEqual(identity['mode'],'integrated_pilot')
+        self.assertTrue({'functional-pilot.yaml','preprocessing-pilot.json'}<=set(identity['files']))
+        ar.check_qc_image(run,self.here,self.env)
+        with self.assertRaisesRegex(lp.PreflightError,'Conflicting pilot modes'): self.create(integrated_pilot=True,preprocessing_pilot=True)
+        (run/'preprocessing-pilot.json').write_text('modified')
+        with self.assertRaisesRegex(lp.PreflightError,'Run input changed'): ar.verify(run,self.here)
+
     def test_raw_path_and_symlink_protection(self):
         alias=self.base/'alias'; alias.symlink_to(self.raw,target_is_directory=True)
         for target in (self.raw,self.raw/'sub',alias/'sub',self.m.root,self.repo/'outputs'):

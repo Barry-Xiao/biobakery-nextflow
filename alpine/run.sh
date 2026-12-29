@@ -6,15 +6,16 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
 usage() {
     echo 'Usage: bash /absolute/@-free-alias/repo/alpine/run.sh --input SAMPLE.csv --preflight-only'
     echo 'Or: --input SAMPLE.csv --profiling-only [--integration-only | --functional-pilot] [--outdir DIR] [--run-name NAME] [--reads-root DIR]'
-    echo 'Or: --input SAMPLE.csv --preprocessing-pilot [--outdir DIR] [--run-name NAME] [--reads-root DIR]'
+    echo 'Or: --input SAMPLE.csv (--preprocessing-pilot | --integrated-pilot) [--outdir DIR] [--run-name NAME] [--reads-root DIR]'
     echo 'Use public/synthetic non-sensitive pilot reads only. Production mode and resume are not enabled.'
 }
 if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then usage; exit 0; fi
-sheet=; preflight=0; profiling=0; integration=0; functional=0; preprocessing=0; run_args=()
+sheet=; preflight=0; profiling=0; integration=0; functional=0; preprocessing=0; integrated=0; run_args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --input) [[ $# -ge 2 && -z $sheet && $2 != --* ]] || fail 'Supply one --input SAMPLE.csv'; sheet=$2; shift 2;;
         --preflight-only) [[ $preflight == 0 ]] || fail 'Duplicate --preflight-only'; preflight=1; shift;;
+        --integrated-pilot) [[ $integrated == 0 ]] || fail 'Duplicate --integrated-pilot'; integrated=1; shift;;
         --preprocessing-pilot) [[ $preprocessing == 0 ]] || fail 'Duplicate --preprocessing-pilot'; preprocessing=1; shift;;
         --profiling-only) [[ $profiling == 0 ]] || fail 'Duplicate --profiling-only'; profiling=1; shift;;
         --functional-pilot) [[ $functional == 0 ]] || fail 'Duplicate --functional-pilot'; functional=1; shift;;
@@ -23,8 +24,8 @@ while [[ $# -gt 0 ]]; do
         *) usage >&2; fail "Unsupported argument: $1";;
     esac
 done
-[[ -n $sheet && $((preflight+profiling+preprocessing)) == 1 ]] || { usage >&2; fail 'Explicit preflight-only, profiling-only or preprocessing-pilot mode required'; }
-if [[ $preflight == 1 && ( $integration == 1 || $functional == 1 || ${#run_args[@]} != 0 ) ]]; then fail 'Run options require profiling-only'; fi
+[[ -n $sheet && $((preflight+profiling+preprocessing+integrated)) == 1 ]] || { usage >&2; fail 'Explicit preflight-only, profiling-only or preprocessing-pilot or integrated-pilot mode required'; }
+if [[ $preflight == 1 && ( $integration == 1 || $functional == 1 || ${#run_args[@]} != 0 ) ]]; then fail 'Run options require an explicit pilot mode'; fi
 [[ $profiling == 1 || $((functional+integration)) == 0 ]] || fail 'Functional/integration flags require profiling-only'
 [[ $((functional+integration)) -le 1 ]] || fail 'Choose integration-only or functional-pilot, not both'
 # Preserve the logical @-free Alpine alias. Never use realpath on tool paths.
@@ -41,7 +42,8 @@ command -v python3 >/dev/null || fail 'Host Python >=3.9 required'
 # No DB writes, even when absent; retain manager error and exit status.
 plan=$(python3 -s "$here/bin/launcher_preflight.py" --alpine-dir "$here" --input "$sheet")
 if [[ $preprocessing == 1 ]]; then run_args+=(--preprocessing-pilot); fi
-if [[ $profiling == 1 || $preprocessing == 1 ]]; then
+if [[ $integrated == 1 ]]; then run_args+=(--integrated-pilot); fi
+if [[ $profiling == 1 || $preprocessing == 1 || $integrated == 1 ]]; then
     python3 -s "$here/bin/analysis_run.py" validate --alpine-dir "$here" --input "$sheet" "${run_args[@]}"
 fi
 # Validate actual host tools; do not submit any Slurm job. Isolate Nextflow's

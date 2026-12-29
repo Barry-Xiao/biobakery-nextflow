@@ -26,7 +26,7 @@ type module >/dev/null 2>&1 || fail 'Environment modules unavailable'
 python3 -s "$here/bin/analysis_run.py" verify --alpine-dir "$here" --run "$run"
 source "$run/settings.env"
 mode=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["mode"])' "$run/run-identity.json")
-if [[ $mode == preprocessing_pilot ]]; then
+if [[ $mode == preprocessing_pilot || $mode == integrated_pilot ]]; then
     python3 -s "$here/bin/analysis_run.py" qc-image-check --alpine-dir "$here" --run "$run"
 fi
 module purge
@@ -91,7 +91,7 @@ esac
 python3 -s "$here/bin/analysis_run.py" ready --alpine-dir "$here" --run "$run" > "$run/ready-status.json"
 source "$run/binds.env"
 profile=alpine_pilot; params_file=smoke.yaml
-if [[ $mode == functional_pilot ]]; then
+if [[ $mode == functional_pilot || $mode == integrated_pilot ]]; then
     profile=alpine_functional_pilot; params_file=functional-pilot.yaml
 fi
 # Resolve the actual analysis configuration before any profiling is permitted.
@@ -109,7 +109,7 @@ if [[ $mode == integration_only ]]; then
     echo 'LAUNCHER_INTEGRATION_PASSED (no biological profiling; ready reference; read-only mount probe passed)'
     exit 0
 fi
-[[ $mode == profiling_only || $mode == functional_pilot || $mode == preprocessing_pilot ]] || fail 'Unexpected run mode'
+[[ $mode == profiling_only || $mode == functional_pilot || $mode == preprocessing_pilot || $mode == integrated_pilot ]] || fail 'Unexpected run mode'
 # Explicit public-data pilot only, not final scientific workflow.
 python3 -s "$here/bin/analysis_run.py" verify --alpine-dir "$here" --run "$run"
 manager status > "$run/pre-analysis-status.json"
@@ -119,12 +119,17 @@ with open(sys.argv[1]) as f: a=json.load(f)
 with open(sys.argv[2]) as f: b=json.load(f)
 if a!=b or a['state']!='ready': raise SystemExit('Reference changed before analysis')
 PY
-if [[ $mode == preprocessing_pilot ]]; then
+if [[ $mode == preprocessing_pilot || $mode == integrated_pilot ]]; then
     python3 -s "$here/bin/analysis_run.py" qc-image-check --alpine-dir "$here" --run "$run"
     "$NEXTFLOW_BIN" -C "$here/conf/preprocessing.config" config -flat "$repo" > "$run/provenance/preprocessing-config.txt"
     python3 -s "$here/bin/analysis_run.py" qc-config-check --alpine-dir "$here" --run "$run"
+    handoff_args=()
+    if [[ $mode == integrated_pilot ]]; then
+        mkdir "$run/profiling-inputs"
+        handoff_args=(--handoff_root "$run/profiling-inputs")
+    fi
     phase preprocessing -C "$here/conf/preprocessing.config" run "$here/workflows/preprocessing.nf" \
-        --sheet "$run/samplesheet.csv" --script_dir "$here/bin" --profile "$run/preprocessing-pilot.json" --outdir "$run/results"
+        --sheet "$run/samplesheet.csv" --script_dir "$here/bin" --profile "$run/preprocessing-pilot.json" --outdir "$run/results" "${handoff_args[@]}"
     python3 - "$run/results/preprocessing/summary/validation.json" <<'PYQC'
 import json,sys
 with open(sys.argv[1]) as f: result=json.load(f)
@@ -141,12 +146,31 @@ for s in result['samples']:
     for p in v['clean_files'].values():
         if not (sample/p).is_file() or not (sample/p).stat().st_size: raise SystemExit('Missing published clean FASTQ')
 PYQC
-    echo 'PREPROCESSING_PILOT_COMPLETED (QC and strict screening; no profiling)'
-    exit 0
+    if [[ $mode == preprocessing_pilot ]]; then
+        echo 'PREPROCESSING_PILOT_COMPLETED (QC and strict screening; no profiling)'
+        exit 0
+    fi
+    python3 -s "$here/bin/profile_handoff.py" sheet --run "$run"
+    echo 'PREPROCESSING_INTEGRATED_PASSED (clean read handoff prepared)'
+fi
+analysis_sheet="$run/samplesheet.csv"
+if [[ $mode == integrated_pilot ]]; then
+    analysis_sheet="$run/profiling-samplesheet.csv"
+    python3 -s "$here/bin/analysis_run.py" verify --alpine-dir "$here" --run "$run"
+    # Preprocessing may take time. Recheck the profiling image and reference
+    # immediately before starting the biological profiling phase.
+    python3 -s "$here/bin/launcher_preflight.py" --alpine-dir "$here" --input "$run/samplesheet.csv" > "$run/pre-profiling-status.json"
+    python3 - "$run/pre-profiling-status.json" "$run/ready-status.json" <<'PYCHECK'
+import json,sys
+with open(sys.argv[1]) as f: a=json.load(f)
+with open(sys.argv[2]) as f: b=json.load(f)
+if a['action']!='reuse' or a['reference']!=b['reference'] or a['profile_sif_sha256']!=b['profile_sif_sha256']:
+    raise SystemExit('Profiling image or ready reference changed during preprocessing')
+PYCHECK
 fi
 phase analysis -C "$here/conf/pilot.config" run "$repo/main.nf" -profile "$profile" \
-    -params-file "$run/$params_file" --samplesheet "$run/samplesheet.csv" --outdir "$run/results"
-if [[ $mode == functional_pilot ]]; then
+    -params-file "$run/$params_file" --samplesheet "$analysis_sheet" --outdir "$run/results"
+if [[ $mode == functional_pilot || $mode == integrated_pilot ]]; then
     python3 -s "$here/bin/taxonomy_replay.py" merge --run "$run"
     test -s "$run/results/taxonomy_metaphlan_4.1.1/validation.json" || fail 'Taxonomic validation report missing'
     echo 'TAXONOMIC_PILOT_COMPLETED (one mapping; two native profiles)'
@@ -155,6 +179,10 @@ if [[ $mode == functional_pilot ]]; then
         --outdir "$run/results"
     test -s "$run/results/functional_humann_3.9/validation.json" || fail 'Functional output validation report missing'
     echo 'FUNCTIONAL_PILOT_COMPLETED (preliminary; HUMAnN coverage limitation documented)'
+    if [[ $mode == integrated_pilot ]]; then
+        test -s "$run/results/functional_humann_3.9/profile_handoff.json" || fail 'Read handoff validation missing'
+        echo 'INTEGRATED_PILOT_COMPLETED (QC, taxonomy, functional tables; preliminary)'
+    fi
 else
     echo 'PILOT_PROFILING_COMPLETED (baseline only; review outputs)'
 fi
