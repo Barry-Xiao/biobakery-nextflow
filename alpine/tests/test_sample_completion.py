@@ -121,7 +121,9 @@ class CompletionTests(unittest.TestCase):
     def test_pe_se_mixed_independent_and_cache_free(self):
         self.publish('pe'); self.publish('se')
         for d in ('analysis','preprocessing','profiling-inputs'): shutil.rmtree(self.run/d)
-        shutil.rmtree(self.raw); shutil.rmtree(self.here.parent)
+        # Temporarily hide only synthetic fixture inputs; never require raw
+        # deletion to demonstrate cache-independent verification.
+        self.raw.rename(self.base/'hidden_fixture_inputs'); shutil.rmtree(self.here.parent)
         for s in ('pe','se'):
             m=sc.verify(self.run,s); self.assertEqual(m['input']['layout'],s.upper())
             self.assertIn('order-dependent',m['evidence']['limitation'])
@@ -192,9 +194,9 @@ class CompletionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'already exists'): self.publish()
 
     def test_manifest_tampering_and_unknown_schema(self):
-        self.publish(); p=self.certificate()/sc.MANIFEST; m=json.loads(p.read_text()); m['schema_version']=2; db.atomic_json(p,m)
+        self.publish(); p=self.certificate()/sc.MANIFEST; m=json.loads(p.read_text()); m['schema_version']=sc.SCHEMA+1; db.atomic_json(p,m)
         with self.assertRaisesRegex(ValueError,'checksum mismatch'): sc.verify(self.run,'pe')
-        db.atomic_json(self.certificate()/sc.READY,{'schema_version':1,'sample':'pe','manifest_sha256':db.hash_file(p)})
+        db.atomic_json(self.certificate()/sc.READY,{'schema_version':sc.SCHEMA,'sample':'pe','manifest_sha256':db.hash_file(p)})
         with self.assertRaisesRegex(ValueError,'schema'): sc.verify(self.run,'pe')
 
     def test_plan_and_snapshot_drift_rejected(self):
@@ -226,7 +228,7 @@ class CompletionTests(unittest.TestCase):
         self.assertNotIn(prefix+'pe/reports/fastqc_clean/pe_clean_orphan2_fastqc.zip',pe)
         self.assertIn(prefix+'se/clean/se_R1.fastq.gz',se)
         self.assertFalse(any('R2' in p or 'orphan' in p for p in se))
-        self.assertIn(f'results/metaphlan/bzip/se_{tax.INDEX}.sam.bz2',se)
+        self.assertFalse(any(p.endswith(('.sam','.sam.bz2')) for p in pe|se))
         self.assertIn('results/humann/humann_v37/main/se_pathcoverage_humann_v37.tsv',se)
         self.assertFalse(any('profiling-inputs' in p or '/merged/' in p for p in pe|se))
 
@@ -248,3 +250,48 @@ class CompletionTests(unittest.TestCase):
     def test_missing_output_after_completion(self):
         self.publish(); p=self.run/sc.native_paths('pe')['pathcoverage']; p.unlink()
         with self.assertRaises(OSError): sc.verify(self.run,'pe')
+
+    def test_sam_optional_before_completion(self):
+        for sample in ('pe','se'):
+            sam = self.run/'results/metaphlan/bzip'/f'{sample}_{tax.INDEX}.sam.bz2'
+            # Only synthetic SAM fixtures; neither variant is required.
+            sam.unlink()
+            (self.dirs[sample][1]/sam.name).unlink()
+            self.publish(sample)
+            self.assertFalse(any(p.endswith(('.sam','.sam.bz2')) for p in sc.verify(self.run,sample)['files']))
+
+    def test_sam_removal_after_completion(self):
+        sample='pe'
+        compressed=self.run/'results/metaphlan/bzip'/f'{sample}_{tax.INDEX}.sam.bz2'
+        plain=self.run/'results/metaphlan'/tax.INDEX/f'{sample}_{tax.INDEX}.sam'
+        self.write(plain,'synthetic uncompressed SAM')
+        self.publish(sample)
+        # The completion helper itself never deletes either variant.
+        self.assertTrue(compressed.exists() and plain.exists())
+        compressed.unlink(); plain.unlink()
+        self.assertEqual(sc.verify(self.run,sample)['sample'],sample)
+
+    def test_raw_inputs_preserved(self):
+        before={p.name:(p.read_bytes(),p.stat().st_ino,p.stat().st_mtime_ns,p.stat().st_ctime_ns,p.stat().st_mode) for p in self.raw.iterdir()}
+        self.publish('pe'); self.publish('se')
+        sc.verify(self.run,'pe'); sc.verify(self.run,'se')
+        after={p.name:(p.read_bytes(),p.stat().st_ino,p.stat().st_mtime_ns,p.stat().st_ctime_ns,p.stat().st_mode) for p in self.raw.iterdir()}
+        self.assertEqual(before,after)
+
+    def test_raw_overlap_rejected_before_write(self):
+        rawfile=self.run/'synthetic_raw.fq.gz'; self.fastq(rawfile,1)
+        record=si.input_record('se','mgx','SE',{'R1':si.fingerprint_file(str(rawfile))})
+        before=rawfile.read_bytes()
+        with self.assertRaisesRegex(ValueError,'overlaps protected raw read directory'):
+            sc.publish(self.run,record,self.snapshot,self.here)
+        self.assertFalse((self.run/sc.ROOT).exists())
+        self.assertEqual(rawfile.read_bytes(),before)
+
+    def test_raw_overlap_through_alias_rejected(self):
+        rawfile=self.run/'synthetic_raw.fq.gz'; self.fastq(rawfile,1)
+        alias=self.raw/'raw_alias.fq.gz'; alias.symlink_to(rawfile)
+        record=si.input_record('se','mgx','SE',{'R1':si.fingerprint_file(str(alias))})
+        with self.assertRaisesRegex(ValueError,'overlaps protected raw read directory'):
+            sc.publish(self.run,record,self.snapshot,self.here)
+        self.assertFalse((self.run/sc.ROOT).exists())
+        self.assertTrue(alias.is_symlink() and rawfile.is_file())

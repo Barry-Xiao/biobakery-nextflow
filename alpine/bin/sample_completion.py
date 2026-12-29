@@ -13,13 +13,14 @@ import shlex
 import shutil
 from types import SimpleNamespace
 
+import analysis_run as ar
 import database_manager as db
 import functional_tables as ft
 import profile_handoff as handoff
 import sample_identity as si
 import taxonomy_replay as tax
 
-SCHEMA = 1
+SCHEMA = 2
 ROOT = 'sample_manifests'
 MANIFEST = 'result-manifest.json'
 READY = 'SAMPLE_COMPLETE'
@@ -76,7 +77,7 @@ def native_paths(sample):
 
 
 def expected_paths(sample, layout, counts):
-    """Permanent native outputs only. No cohort tables or combined FASTQ."""
+    """Permanent native outputs only. No cohort tables, combined FASTQ or SAM."""
     si.sample_id(sample)
     require(layout in ('PE','SE'), 'Invalid library layout')
     roles = handoff.STREAMS if layout == 'PE' else handoff.STREAMS[:1]
@@ -95,7 +96,6 @@ def expected_paths(sample, layout, counts):
         for role in selected:
             paths.extend(folder/f'{sample}_{stage}_{role}_fastqc.{ext}' for ext in ('html','zip'))
     paths.extend(tax_paths(sample).values())
-    paths.append(Path('results/metaphlan/bzip')/f'{sample}_{tax.INDEX}.sam.bz2')
     paths.extend(native_paths(sample).values())
     paths.append(Path(ROOT)/sample/LOG)
     return {str(p) for p in paths}
@@ -189,7 +189,7 @@ def capture(run, record, processing):
         mapping=run/tp['mapping'],humann=run/tp['humann'],research=run/tp['research'],
         primary_seconds=replay['primary_seconds'],replay_seconds=replay['replay_seconds']))
     require(replay==verified and replay['reads_processed']==h['reads'], 'Taxonomy replay report/count mismatch')
-    for p in [*tp.values(),Path('results/metaphlan/bzip')/f'{sample}_{tax.INDEX}.sam.bz2']:
+    for p in tp.values():
         require(db.hash_file(mdir/p.name)==files[str(p)]['sha256'],f'MetaPhlAn published output differs: {p}')
     staged_tax = udir/option(ua,'--taxonomic-profile')
     require(staged_tax.is_file() and handoff.sha(staged_tax)==files[str(tp['humann'])]['sha256'],
@@ -207,6 +207,21 @@ def capture(run, record, processing):
     return files,evidence,log,signatures
 
 
+def protect_raw(run, record):
+    """Refuse certificate writes if the run overlaps any original read directory.
+
+    This is an additional defense, not a replacement for launcher-wide path
+    and read-only mount preflights. Resolve only for safety comparison, never
+    for construction of tool paths. No writes to, or cleanup of, raw reads.
+    """
+    si.validate_input(record)
+    for item in record['files'].values():
+        path = Path(item['path'])
+        for parent in (path.parent, path.resolve(strict=True).parent):
+            require(not ar.overlap(run, parent),
+                    f'Run directory overlaps protected raw read directory: {parent}')
+
+
 def publish(run, input_record, initial_snapshot, here):
     """Publish a new certificate; never overwrite even an incomplete certificate.
 
@@ -216,6 +231,7 @@ def publish(run, input_record, initial_snapshot, here):
     """
     run = si.lp.safe_path(str(run),'Run directory'); here = Path(here)
     sample = input_record['sample']; si.sample_id(sample)
+    protect_raw(run, input_record)
     require(initial_snapshot['source_mode']=='integrated_pilot', 'Only executed integrated pilot snapshots supported')
     require(si.processing_from_snapshot(run,here)==initial_snapshot, 'Processing snapshot changed')
     processing = initial_snapshot['processing']
@@ -225,6 +241,7 @@ def publish(run, input_record, initial_snapshot, here):
     files,evidence,log,signatures = capture(run,input_record,processing)
     si.verify_unchanged(input_record)
     require(si.processing_from_snapshot(run,here)==initial_snapshot, 'Processing snapshot changed during completion')
+    protect_raw(run, input_record)
     # The exclusive mkdir is the publication claim. A crash before the marker
     # leaves an incomplete directory, deliberately not automatically repaired.
     root.mkdir(mode=0o700,exist_ok=True); db.directory(root)
