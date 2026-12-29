@@ -12,6 +12,16 @@ import check_sheet
 import database_manager as db
 
 
+# CURC Alpine Hardware / Quality of Service, checked 2026-12-29:
+# https://curc.readthedocs.io/en/latest/clusters/alpine/alpine-hardware.html
+# CU Anschutz campus-wide limit: 200 jobs across QoS/partitions. Apply the
+# same conservative per-controller ceiling to all supported CPU deployments;
+# this is not a live account quota or a reservation of shared capacity.
+ALPINE_JOB_BUDGET = 200
+CONTROLLER_JOB_SLOTS = 1
+MAX_CHILD_JOBS = ALPINE_JOB_BUDGET - CONTROLLER_JOB_SLOTS
+
+
 class PreflightError(Exception):
     pass
 
@@ -95,6 +105,8 @@ def inspect_site(env, here, sheet):
             env['SLURM_LONG_QOS'] == 'cpu-long', '006C-1 supports Alpine acpu/cpu-normal/cpu-long')
     for key in ('QUEUE_SIZE', 'CONTROLLER_CPUS'):
         require(bool(re.fullmatch(r'[1-9][0-9]*', setting(key))), f'{key} must be a positive integer')
+    require(int(env['QUEUE_SIZE']) <= MAX_CHILD_JOBS,
+            f'QUEUE_SIZE must be <= {MAX_CHILD_JOBS} (Alpine pipeline job ceiling; one controller slot reserved)')
     # Analysis controller resources are not changed/approved by this preflight.
     setting('CONTROLLER_MEM'); setting('CONTROLLER_TIME')
     for value in setting('BIND_ROOTS').split(','):

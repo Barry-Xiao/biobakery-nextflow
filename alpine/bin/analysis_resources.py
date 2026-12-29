@@ -8,6 +8,11 @@ import json
 from pathlib import Path
 import re
 
+from launcher_preflight import MAX_CHILD_JOBS
+
+# Local submission throttle, not an Alpine-published rate limit.
+MAX_SUBMIT_RATE_PER_MINUTE = 60
+
 PHASES = {
     'preprocessing': ('PREPROCESS_SAMPLE', 'PREPROCESS_REPORT'),
     'analysis': ('check_reads', 'metaphlan', 'humann', 'metaphlan_merge', 'humann_join', 'version_log'),
@@ -47,8 +52,8 @@ def validate(data):
     for phase, names in PHASES.items():
         p = data[phase]
         keys(p, ('queue_size', 'submit_rate_per_minute', 'processes'), phase)
-        queue = integer(p['queue_size'], 1, 100, f'{phase}.queue_size')
-        integer(p['submit_rate_per_minute'], 1, 60, f'{phase}.submit_rate_per_minute')
+        queue = integer(p['queue_size'], 1, MAX_CHILD_JOBS, f'{phase}.queue_size')
+        integer(p['submit_rate_per_minute'], 1, MAX_SUBMIT_RATE_PER_MINUTE, f'{phase}.submit_rate_per_minute')
         keys(p['processes'], names, f'{phase}.processes')
         for name in names:
             r = p['processes'][name]

@@ -46,8 +46,8 @@ existing frozen science files. No arbitrary Nextflow code is accepted.
 
 Each of the preprocessing, analysis and functional-table phases has its own
 `queue_size`, `submit_rate_per_minute`, and per-process `cpus`, `memory_gib`,
-`time_minutes`, and `max_forks`. Queue/fork caps are provisional local policy
-limits, not a guarantee of actual scheduler/account capacity. A task with
+`time_minutes`, and `max_forks`. Queue/fork caps implement the static Alpine
+pipeline policy below, not a guarantee of actual scheduler/account capacity. A task with
 walltime at most 24 h uses configured cpu-normal; a longer task uses cpu-long.
 The controller allocation remains in `site.env`; an individual task limit
 must be shorter than the controller allocation. Reference acquisition and
@@ -65,3 +65,55 @@ No warning suppression, upstream changes, or biological parameter changes.
 The resource rendering is tested locally. Actual Nextflow parsing on Alpine and
 resource precedence/Slurm requests in real runs require validation. The plan
 is not a biological pilot and creates no sample results.
+
+## Resource test independence (009B-1-1)
+
+Use `python3 -m pytest alpine/tests -q` for regression testing. Resource
+unit tests and analysis-plan simulations use an independent synthetic
+`alpine/tests/fixtures/resources.json`. Only a separate template-validity
+test reads `conf/resources-benchmark.json`; it does not assert its defaults.
+Synthetic allocations are test inputs, not recommendations for Alpine.
+Changing valid queue size, submission rate, forks, CPUs, memory or time
+must not fail tests merely because the defaults have changed. Resource settings are recorded for run provenance, not
+sample reuse compatibility (009B-1). Keep per-project tuning in an external
+resource JSON selected with `--resources`, so the tracked checkout stays
+clean for the existing run-identity checks.
+
+Targeted validation:
+
+```bash
+python3 -m pytest alpine/tests/test_analysis_resources.py \
+    alpine/tests/test_analysis_run.py \
+    alpine/tests/test_sample_identity.py -q
+```
+
+## Alpine static job allowance (009B-1-1 revised)
+
+Source (checked 2026-12-29): [CURC Alpine hardware / QoS](https://curc.readthedocs.io/en/latest/clusters/alpine/alpine-hardware.html).
+The documented CPU QoS limits are 1000 jobs/user for cpu-normal (24 h),
+200 for cpu-long (7 d), and 5 for cpu-testing (1 h). CU Anschutz has a
+campus-wide limit of 200 concurrent jobs across all QoS and partitions.
+The current launcher supports only acpu/cpu-normal/cpu-long.
+
+- Cap each phase's `queue_size` and the legacy `site.env` `QUEUE_SIZE`
+  at 199 child tasks (200 minus one controller slot). This is a conservative
+  local ceiling for all supported CPU accounts, including non-Anschutz
+  accounts; it is not a claim about every account's actual quota.
+- `max_forks` remains bounded by the phase queue size for sample processes;
+  cohort processes remain at one. Phase queues are used sequentially in the
+  intended execution design; do not sum them as independent simultaneous budgets.
+- Preserve the local `submit_rate_per_minute` range 1..60. No numeric
+  submission-rate limit was found in the cited Alpine policy. This is our
+  throttle, not the cluster's job-count quota.
+- Do not change operational defaults or the user's resource configuration.
+  Reject oversized settings rather than silently clipping them.
+- Reference acquisition/build retain their existing separate small queues.
+  Full-depth execution is still gated. This static check cannot account for
+  pending jobs, other users or controllers, shared account/group limits,
+  hardware limits, or actual available capacity. Use smaller queues when
+  sharing capacity. Slurm remains authoritative; no live quota probing or
+  automatic slot reservation is implemented. Confirm effective limits with
+  read-only Alpine diagnostics before implementing production admission control.
+
+These changes are operational only: biological processing version and
+sample reuse compatibility remain unchanged.

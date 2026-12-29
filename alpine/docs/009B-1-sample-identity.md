@@ -121,11 +121,11 @@ an unsafe TMPDIR. No site.env change, reference preparation, SIF rebuild,
 Nextflow execution or Slurm submission is needed.
 
 ```bash
-python3 -m unittest discover -s alpine/tests -p 'test_sample_identity.py' -v
-python3 -m unittest discover -s alpine/tests -v
+python3 -m pytest alpine/tests/test_sample_identity.py -v
+python3 -m pytest alpine/tests -q
 ```
 
-Expected new suite: 15 tests, OK. Includes PE/SE, subset/order independence,
+Expected new suite: 15 passed. Includes PE/SE, subset/order independence,
 exact gzip-byte hashes, recompression, same-size mutation, moved files,
 ACCESS alias, swapped mates, duplicate inode, invalid sheet, FIFO/empty file,
 mutation/replacement during hashing, malformed identity/schema, science/image/
@@ -158,3 +158,7 @@ path, 9 pilot selection) passed. The full regression invocation exceeded the
 local execution limit during the existing controller simulation, after the
 seven resource tests passed; no full-suite pass is claimed. Alpine validation
 remains pending. No real data or runtime execution was tested.
+
+The revised 009B-1-1 resource-test patch documents a static Alpine queue
+ceiling in `009A-2-analysis-planning.md`. It does not change biological
+processing version or sample compatibility.

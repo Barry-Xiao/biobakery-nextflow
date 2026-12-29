@@ -171,6 +171,17 @@ class LauncherTests(unittest.TestCase):
                 self.assertFalse(self.root.exists())
                 self.assertEqual(list(self.runs.iterdir()), [])
 
+    def test_shell_queue_reserves_controller_slot(self):
+        for value, expected in (('199', 0), ('200', 2), ('1000', 2)):
+            with self.subTest(queue_size=value):
+                self.settings['QUEUE_SIZE'] = value
+                self.write_site()
+                out = self.launch()
+                self.assertEqual(out.returncode, expected, out.stderr)
+                if expected:
+                    self.assertIn('QUEUE_SIZE must be <= 199', out.stderr)
+                    self.assertNotIn('LAUNCHER_PREFLIGHT_PASSED', out.stdout)
+
     def test_shell_invalid_reference(self):
         (self.root / 'v1').mkdir(parents=True); (self.root / 'v1' / 'keep').write_text('keep')
         out = self.launch(); self.assertEqual(out.returncode, 2)

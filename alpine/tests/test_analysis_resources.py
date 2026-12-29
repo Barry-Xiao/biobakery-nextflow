@@ -16,15 +16,18 @@ import analysis_resources as ar
 
 class ResourceTests(unittest.TestCase):
     def setUp(self):
-        self.data=ar.load(BASE/'conf/resources-benchmark.json')
+        self.data=ar.load(BASE/'tests/fixtures/resources.json')
+
+    def test_operational_template_valid(self):
+        # Validate the shipped (possibly site-tuned) template, not its defaults.
+        ar.load(BASE/'conf/resources-benchmark.json')
 
     def test_expected_phases_and_resources(self):
-        self.assertEqual(self.data['analysis']['processes']['humann']['time_minutes'],1440)
-        self.assertEqual(self.data['preprocessing']['processes']['PREPROCESS_SAMPLE']['cpus'],8)
         self.assertEqual(set(self.data)-{'schema_version'},set(ar.PHASES))
+        self.assertEqual(ar.validate(self.data),self.data)
 
     def test_exact_schema_and_integer_values(self):
-        for key,value in [('cpus',True),('cpus',0),('memory_gib','48G'),('memory_gib',251),('time_minutes',10081),('max_forks',6),('threshold',90)]:
+        for key,value in [('cpus',True),('cpus',0),('memory_gib','48G'),('memory_gib',251),('time_minutes',10081),('max_forks',self.data['preprocessing']['queue_size']+1),('threshold',90)]:
             d=copy.deepcopy(self.data); d['preprocessing']['processes']['PREPROCESS_SAMPLE'][key]=value
             with self.subTest(key=key,value=value),self.assertRaises(ValueError): ar.validate(d)
         for key in ('science','extra'):
@@ -34,11 +37,50 @@ class ResourceTests(unittest.TestCase):
         with self.assertRaises(ValueError): ar.validate(d)
 
     def test_queue_and_cohort_constraints(self):
-        for key,value in [('queue_size',101),('queue_size',1),('submit_rate_per_minute',0)]:
+        for key,value in [('queue_size',0),('queue_size',200),
+                          ('submit_rate_per_minute',0),('submit_rate_per_minute',61)]:
             d=copy.deepcopy(self.data); d['analysis'][key]=value
             with self.subTest(key=key),self.assertRaises(ValueError): ar.validate(d)
+        d=copy.deepcopy(self.data)
+        d['analysis']['queue_size']=d['analysis']['processes']['humann']['max_forks']-1
+        with self.assertRaisesRegex(ValueError, r'analysis.humann.max_forks'): ar.validate(d)
         d=copy.deepcopy(self.data); d['analysis']['processes']['humann_join']['max_forks']=2
-        with self.assertRaises(ValueError): ar.validate(d)
+        with self.assertRaisesRegex(ValueError, r'analysis.humann_join.max_forks'): ar.validate(d)
+
+    def test_tunable_queue_forks_and_submission_rate(self):
+        # Exercise current validator policy boundaries independently of defaults.
+        for queue,rate in ((1,1),(6,13),(50,30),(100,60),(199,60)):
+            with self.subTest(queue=queue,rate=rate):
+                d=copy.deepcopy(self.data)
+                for phase in ar.PHASES:
+                    d[phase]['queue_size']=queue
+                    d[phase]['submit_rate_per_minute']=rate
+                    for name,r in d[phase]['processes'].items():
+                        r['max_forks']=queue if name in ar.SAMPLE_PROCESSES else 1
+                ar.validate(d)
+                for phase in ar.PHASES:
+                    text=ar.render(d,RENDER_BASE,phase)
+                    self.assertIn(f'queueSize = {queue}\n',text)
+                    self.assertIn(f"submitRateLimit = '{rate}/1min'",text)
+                    for name,r in d[phase]['processes'].items():
+                        block=text.split(f"withName: '{name}' {{",1)[1].split('}',1)[0]
+                        self.assertIn(f"maxForks = {r['max_forks']}\n",block)
+                for phase,names in ar.PHASES.items():
+                    for name in names:
+                        invalid=copy.deepcopy(d)
+                        invalid[phase]['processes'][name]['max_forks']=(queue+1 if name in ar.SAMPLE_PROCESSES else 2)
+                        with self.assertRaisesRegex(ValueError, r'max_forks'): ar.validate(invalid)
+
+    def test_alpine_job_budget_each_phase(self):
+        # Explicit documented boundary, independent of operational defaults.
+        self.assertEqual(ar.MAX_CHILD_JOBS, 199)
+        for phase in ar.PHASES:
+            d=copy.deepcopy(self.data)
+            d[phase]['queue_size']=199
+            ar.validate(d)
+            d[phase]['queue_size']=200
+            with self.subTest(phase=phase), self.assertRaisesRegex(ValueError, r'queue_size: integer 1\.\.199 required'):
+                ar.validate(d)
 
     def test_duplicates_rejected(self):
         with safe_temporary_directory() as tmp:
