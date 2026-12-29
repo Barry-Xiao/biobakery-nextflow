@@ -92,7 +92,7 @@ def inspect(run, sample, current, processing, target):
         raise ReuseError(f'Cannot verify previous result {run} / {sample}: {exc}') from exc
 
 
-def plan(inputs, processing, source_runs, target_run):
+def plan(inputs, processing, source_runs, target_run, *, collapse_identical=False):
     """Return deterministic reused/pending inventories without writing files.
 
     inputs must be freshly collected by sample_identity.collect_inputs on a
@@ -134,6 +134,14 @@ def plan(inputs, processing, source_runs, target_run):
     for sample, record in sorted(inputs.items()):
         candidates = [inspect(run, sample, record, processing, target) for run in sources]
         eligible = [c for c in candidates if c['state'] == 'compatible']
+        if collapse_identical and eligible:
+            # All candidates have already passed full verification. A byte-identical
+            # certificate includes original lineage and exact permanent file hashes.
+            # Deterministic location preference is not a choice between different results.
+            unique = {}
+            for candidate in eligible:
+                unique.setdefault(candidate['manifest_sha256'], candidate)
+            eligible = list(unique.values())
         if len(eligible) > 1:
             raise ReuseError(f'Multiple compatible completed results for {sample}; '
                              'select one explicitly: ' + ', '.join(c['source_run'] for c in eligible))

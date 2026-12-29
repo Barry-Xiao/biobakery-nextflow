@@ -113,3 +113,10 @@ filesystem-managed atime), without the old profiling staging or Nextflow cache.
 These are synthetic fixtures using real schema-2 publication and verification
 libraries, not biological tool executions. No Slurm, Nextflow or Apptainer job
 was submitted. No real raw data were touched.
+
+## Subsequent 009C-1 extension
+
+See `009C-1-sample-import.md` for bounded managed-run discovery, opt-in
+collapse of fully verified byte-identical certificates, and locked independent
+imports. This does not change the default behavior of `sample_reuse.plan` or
+activate execution, resume or cleanup in the launcher.
