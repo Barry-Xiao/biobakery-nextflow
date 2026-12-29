@@ -14,7 +14,7 @@ FIELDS=['sample','layout','raw_reads','fastp_retained','quality_removed','human_
         'retention_percent','direct_human_percent_of_raw','mean_clean_length','host_seconds','trf_seconds','total_seconds','warnings']
 
 
-def summarize(sheet,dirs,dest):
+def summarize(sheet,dirs,dest,*,report_inputs=None):
     with sheet.open(newline='') as f: ids=[r['sample'] for r in csv.DictReader(f)]
     require(bool(ids) and len(ids)==len(set(ids)),'Invalid sample list')
     by={}
@@ -37,9 +37,10 @@ def summarize(sheet,dirs,dest):
                 'repeat_direct_hits':t['direct'].get('1',0),'repeat_partner_removed':t['partner_removed'],'clean_pairs':c['R1'] if v['layout']=='PE' else 0,
                 'clean_quality_orphan1':c.get('orphan1',0),'clean_quality_orphan2':c.get('orphan2',0),'clean_single_reads':c['R1'] if v['layout']=='SE' else 0,
                 'host_seconds':v['seconds']['host'],'trf_seconds':v['seconds']['trf'],'total_seconds':v['seconds']['total'],'warnings':';'.join(v['warnings'])})
-    config=dest/'multiqc_config.yaml'; config.write_text('no_version_check: true\n')
+    config=dest/'multiqc_config.yaml'; config.write_text('no_version_check: true\n' + ('fastp:\n  s_name_filenames: true\nfn_clean_sample_names: false\n' if report_inputs is not None else ''))
+    inputs = report_inputs if report_inputs is not None else [by[s][0]/'reports' for s in ids]
     with (dest/'multiqc.log').open('w') as f:
-        subprocess.run(['multiqc','--config',str(config),'--module','fastqc','--module','fastp','--outdir',str(dest),*[str(by[s][0]/'reports') for s in ids]],stdout=f,stderr=subprocess.STDOUT,check=True)
+        subprocess.run(['multiqc','--config',str(config),'--module','fastqc','--module','fastp','--outdir',str(dest),*[str(p) for p in inputs]],stdout=f,stderr=subprocess.STDOUT,check=True)
     require((dest/'multiqc_report.html').is_file() and (dest/'multiqc_report.html').stat().st_size>0,'MultiQC report missing')
     # MultiQC v1.27 writes per-module tabular exports; fail if a requested module is missing.
     for module in ('fastqc','fastp'):

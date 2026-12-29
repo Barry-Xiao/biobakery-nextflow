@@ -126,8 +126,8 @@ if [[ $mode == integration_only ]]; then
     exit 0
 fi
 if [[ $mode == analysis_test ]]; then
-    # 009C-2 controlled public/synthetic execution, not production. No cohort
-    # tables are certified. Pending-only upstream merges stay in staging.
+    # 009C-3 controlled public/synthetic execution, not production.
+    # Pending-only upstream merges stay in staging.
     execution() { python3 -s "$here/bin/analysis_execution.py" "$1" --alpine-dir "$here" --run "$run"; }
     "$NEXTFLOW_BIN" -C "$run/resources-preprocessing.config" config -flat "$repo" > "$run/provenance/preprocessing-config.txt"
     python3 -s "$here/bin/analysis_run.py" qc-config-check --alpine-dir "$here" --run "$run"
@@ -145,7 +145,17 @@ if [[ $mode == analysis_test ]]; then
         execution certify
     fi
     execution finish
-    echo 'ANALYSIS_EXECUTION_TEST_SAMPLES_PASSED (sample certificates only; cohort aggregation and production remain gated)'
+    echo 'ANALYSIS_EXECUTION_TEST_SAMPLES_PASSED (sample certificates; cohort aggregation follows)'
+    cohort() { python3 -s "$here/bin/cohort_aggregation.py" "$1" --alpine-dir "$here" --run "$run"; }
+    "$NEXTFLOW_BIN" -C "$run/resources-functional_tables.config" config -flat "$repo" > "$run/provenance/functional-tables-config.txt"
+    python3 -s "$here/bin/analysis_run.py" functional-config-check --alpine-dir "$here" --run "$run"
+    cohort prepare
+    phase cohort-qc -C "$run/resources-preprocessing.config" run "$here/workflows/cohort_qc.nf" \
+        --run_dir "$run" --script "$here/bin/cohort_aggregation.py" --outdir "$run/cohort-staging"
+    phase cohort-functional -C "$run/resources-functional_tables.config" run "$here/workflows/cohort_functional.nf" \
+        --run_dir "$run" --script "$here/bin/cohort_aggregation.py" --utility_dir "$UTILITY_DB" --outdir "$run/cohort-staging"
+    cohort publish
+    echo 'ANALYSIS_EXECUTION_TEST_COHORT_PASSED (complete preliminary cohort; production remains gated)'
     exit 0
 fi
 [[ $mode == profiling_only || $mode == functional_pilot || $mode == preprocessing_pilot || $mode == integrated_pilot ]] || fail 'Unexpected run mode'

@@ -1,5 +1,7 @@
 # 009C-2 — Controlled sample execution integration
 
+**009C-3 update:** The controlled execution route now continues from the sample-only checkpoint to certified cohort aggregation. See [009C-3](009C-3-cohort-aggregation.md) for the final output contract and success marker. The original sample summary remains unchanged.
+
 ## Scope and gate
 
 The launcher now has an **explicit non-sensitive public/synthetic execution-test

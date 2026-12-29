@@ -136,14 +136,18 @@ def verify(a):
         json.dump(report, f, indent=2, sort_keys=True); f.write('\n')
 
 
-def merge(run):
+def merge(run, *, certified_ids=None, output=None):
     # Executed in the existing controller: no extra scheduler submission.
     with (run / 'samplesheet.csv').open(newline='') as f:
         ids = [r['sample'] for r in csv.DictReader(f)]
-    require(ids and len(ids) <= 3 and len(set(ids)) == len(ids), 'Expected unique pilot sample IDs (maximum three)')
+    require(ids and len(set(ids)) == len(ids), 'Expected unique sample IDs')
+    if certified_ids is None:
+        require(len(ids) <= 3 and output is None, 'Expected unique pilot sample IDs (maximum three)')
+    else:
+        require(ids == certified_ids and output is not None, 'Certified taxonomy sample inventory mismatch')
     require(all(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', s) for s in ids), 'Invalid sample ID')
     source = run / 'results' / 'metaphlan' / INDEX
-    reports = {}; rows = {}; taxids = {}
+    reports = {}; rows = {}; taxids = {}; native = {}
     for sample in ids:
         stem = source / f'{sample}_{INDEX}'
         h = Path(str(stem) + '_profile.tsv'); r = Path(str(stem) + '_research.tsv')
@@ -157,7 +161,10 @@ def merge(run):
             require(clade not in taxids or taxids[clade] == row['taxid'], f'Conflicting taxid: {clade}')
             taxids[clade] = row['taxid']
         reports[sample] = report
-    out = run / 'results' / 'taxonomy_metaphlan_4.1.1'
+        if certified_ids is not None:
+            nh, native[sample], _ = read_profile(h, False)
+            require(nh == n, 'Native profile read count mismatch')
+    out = output if output is not None else run / 'results' / 'taxonomy_metaphlan_4.1.1'
     out.mkdir(exist_ok=False)
     clades = sorted(taxids)
     metrics = ('relative_abundance', 'estimated_read_counts', 'coverage')
@@ -189,6 +196,11 @@ def merge(run):
         for metric in metrics:
             write(folder, selected, metric)
         denominators[label] = write(folder, selected, 'relative_abundance', True)
+    if certified_ids is not None:
+        with (out/'humann_compatible_relative_abundance.tsv').open('x', newline='') as f:
+            w = csv.writer(f, delimiter='\t', lineterminator='\n'); w.writerow(['clade_name', *ids])
+            for c in sorted(set().union(*(set(v) for v in native.values()))):
+                w.writerow([c, *[native[s].get(c, {}).get('relative_abundance', 0.0) for s in ids]])
     with (out / 'taxids.tsv').open('x', newline='') as f:
         w = csv.writer(f, delimiter='\t', lineterminator='\n'); w.writerow(['clade_name', 'clade_taxid'])
         w.writerows((c, taxids[c]) for c in clades)
@@ -198,7 +210,7 @@ def merge(run):
         'Coverage is native MetaPhlAn clade coverage, not percentage breadth. NA indicates unavailable native value.\n'
         'Absent taxa are zero-filled; zero bacterial denominator yields NA. Do not sum across ranks.\n'
         'Bacteria-only renormalization is independent at each rank; no additional taxon filtering.\n'
-        'The upstream merged_metaphlan_profiles.tsv is the HUMAnN-compatible profile, not the research table.\n')
+        'HUMAnN-compatible merged relative abundance is distinct from the research table (no unclassified estimation).\n')
     with (out / 'validation.json').open('x') as f:
         json.dump({'status': 'passed', 'index': INDEX, 'sample_order': ids, 'samples': reports,
                    'bacterial_relative_abundance_denominators': denominators}, f, indent=2, sort_keys=True); f.write('\n')

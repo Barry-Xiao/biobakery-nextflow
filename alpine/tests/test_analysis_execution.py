@@ -211,6 +211,14 @@ if a=='prepare':
 if a=='handoff': shutil.copyfile(run/'pending-samplesheet.csv',run/'profiling-samplesheet.csv')
 if a=='finish': (run/'sample-execution-status.json').write_text('mock certified samples only')
 ''')
+        cohort_helper=fixture.here/'bin/cohort_aggregation.py'
+        cohort_helper.write_text('''import os,sys
+from pathlib import Path
+a=sys.argv[1]; run=Path(sys.argv[sys.argv.index('--run')+1]); os.fstat(9)
+with open(os.environ['MOCK_HELPER_LOG'],'a') as f: f.write('cohort-'+a+'\\n')
+if a=='prepare': (run/'cohort-staging').mkdir()
+if a=='publish': (run/'cohort-staging'/'COHORT_COMPLETE').write_text('mock cohort marker')
+''')
         # The existing analysis-run tests cover actual synthetic reference
         # construction/sealing. Here isolate that boundary to test shell routes.
         # The run creation/verification and effective config checks remain real.
@@ -232,7 +240,7 @@ def ready(run,here,env):
     print(os.environ['MOCK_STATUS'])
 '''
         run_script.write_text(run_script.read_text().replace("if __name__=='__main__': sys.exit(main())",stub+"\nif __name__=='__main__': sys.exit(main())"))
-        subprocess.run(['git','-C',str(fixture.repo),'add',str(helper),str(preflight),str(run_script)],check=True)
+        subprocess.run(['git','-C',str(fixture.repo),'add',str(helper),str(cohort_helper),str(preflight),str(run_script)],check=True)
         subprocess.run(['git','-C',str(fixture.repo),'-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','mock helper'],check=True)
         nf=fixture.base/'tools/nextflow'; text=nf.read_text()
         text=text.replace("else: raise AssertionError('profiling must not start in integration-only mode')",'''elif flow=='preprocessing.nf':
@@ -244,25 +252,37 @@ elif flow=='main.nf':
     assert args[args.index('--outdir')+1].endswith('/pending-profiling-results')
     assert args[args.index('-profile')+1]=='alpine_analysis'
     if os.environ['MOCK_FAIL_ANALYSIS']=='1': sys.exit(7)
+elif flow=='cohort_qc.nf':
+    assert args[args.index('-C')+1].endswith('/resources-preprocessing.config')
+    assert args[args.index('--outdir')+1].endswith('/cohort-staging')
+elif flow=='cohort_functional.nf':
+    assert args[args.index('-C')+1].endswith('/resources-functional_tables.config')
+    assert args[args.index('--utility_dir')+1]=='/db/utility'
+    assert args[args.index('--outdir')+1].endswith('/cohort-staging')
+    if os.environ['MOCK_FAIL_ANALYSIS']=='2': sys.exit(7)
 else: raise AssertionError(flow)''')
         nf.write_text(text)
         helper_log=fixture.base/'helper-log'; env['MOCK_HELPER_LOG']=str(helper_log)
         base=['bash',str(fixture.here/'run.sh'),'--input',str(fixture.sheet),'--analysis','--execution-test','--reads-root',str(fixture.raw),'--resources',str(resource)]
-        for i,(count,fail,flags) in enumerate([('0','0',[]),('1','0',['--no-reuse']),('1','1',['--reuse-from',str(fixture.base/'explicit')])]):
+        for i,(count,fail,flags) in enumerate([('0','0',[]),('1','0',['--no-reuse']),('1','1',['--reuse-from',str(fixture.base/'explicit')]),('0','2',[])]):
             env.update(MOCK_PENDING=count,MOCK_FAIL_ANALYSIS=fail)
             helper_log.write_text(''); log.write_text('')
             out=subprocess.run(base+flags+['--run-name',f'test{i}'],env=env,text=True,capture_output=True,timeout=180)
             assert (out.returncode==0)==(fail=='0'),out.stdout+'\n'+out.stderr
-            assert ('ANALYSIS_EXECUTION_TEST_SAMPLES_PASSED' in out.stdout)==(fail=='0')
+            assert ('ANALYSIS_EXECUTION_TEST_SAMPLES_PASSED' in out.stdout)==(fail!='1')
+            assert ('ANALYSIS_EXECUTION_TEST_COHORT_PASSED' in out.stdout)==(fail=='0')
             run=next((Path(fixture.env['RUN_ROOT'])/'analysis').glob(f'test{i}_*'))
-            assert sc.json_file(run,ar.EXECUTION_OPTIONS)=={'source_runs':None if i==0 else [] if i==1 else [str(fixture.base/'explicit')]}
+            assert sc.json_file(run,ar.EXECUTION_OPTIONS)=={'source_runs':[] if i==1 else [str(fixture.base/'explicit')] if i==2 else None}
             expected=['startup','site-check','prepare']
             if count=='1': expected+=['check','handoff']+(['certify'] if fail=='0' else [])
-            if fail=='0': expected+=['finish']
+            if fail!='1': expected+=['finish','cohort-prepare']
+            if fail=='0': expected+=['cohort-publish']
             assert helper_log.read_text().splitlines()==expected
             phases=log.read_text().splitlines()
-            assert phases[-1:] == (['probe_pilot_mounts.nf'] if count=='0' else ['main.nf'])
+            if fail!='1': assert phases[-2:]==['cohort_qc.nf','cohort_functional.nf']
+            else: assert phases[-1:]==['main.nf']
             assert ('preprocessing.nf' in phases)==(count=='1')
-            assert (run/ex.SUMMARY).exists()==(fail=='0')
+            assert (run/ex.SUMMARY).exists()==(fail!='1')
+            assert (run/'cohort-staging'/'COHORT_COMPLETE').exists()==(fail=='0')
     finally:
         fixture.doCleanups()

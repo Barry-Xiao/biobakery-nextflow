@@ -158,14 +158,17 @@ def merge(paths, ids, dest):
             writer.writerow([key, *values])
 
 
-def build(run, utility, out, execute=command):
+def build(run, utility, out, execute=command, *, certified=None):
     ids = samples(run/'samplesheet.csv')
-    # Pilot is intentionally gated, even if the script is invoked separately.
-    require(len(ids) <= 3, '007A development pilot limited to three samples')
-    with (run/'results/pipeline_info/software_versions.tsv').open(newline='') as f:
-        versions = {r['tool']: r['version'] for r in csv.DictReader(f, delimiter='\t')}
-    require(versions.get('humann') == '3.9' and versions.get('metaphlan', '').split(' ')[0] == '4.1.1', 'Unexpected profiling software version')
-    work = work_paths(run, ids)
+    if certified is None:
+        # Legacy pilot remains capped and checks original task work.
+        require(len(ids) <= 3, '007A development pilot limited to three samples')
+        with (run/'results/pipeline_info/software_versions.tsv').open(newline='') as f:
+            versions = {r['tool']: r['version'] for r in csv.DictReader(f, delimiter='\t')}
+        require(versions.get('humann') == '3.9' and versions.get('metaphlan', '').split(' ')[0] == '4.1.1', 'Unexpected profiling software version')
+        work = work_paths(run, ids)
+    else:
+        require(set(certified) == set(ids), 'Certified functional sample inventory mismatch')
     native = run/'results/humann/humann_v37/main'
     for filename in ('map_ko_uniref90.txt.gz', 'map_level4ec_uniref90.txt.gz'):
         require((utility/filename).is_file(), f'Missing locked mapping {filename}')
@@ -173,7 +176,8 @@ def build(run, utility, out, execute=command):
     scratch = Path('functional_intermediates')
     scratch.mkdir()  # fail rather than reuse stale intermediates
     out.mkdir()
-    (out/'merged').mkdir(); (out/'per_sample').mkdir(); (out/'logs').mkdir()
+    (out/'merged').mkdir(); (out/'logs').mkdir()
+    if certified is None: (out/'per_sample').mkdir()
     report = {'status':'passed', 'humann':'3.9', 'sample_order':ids, 'limitation':WARNING,
               'bug_url':BUG_URL, 'normalization':'HUMAnN community CPM; special features included; coverage not normalized',
               'regrouping':{'ko':'locked map_ko_uniref90.txt.gz', 'ec':'locked map_level4ec_uniref90.txt.gz',
@@ -185,12 +189,22 @@ def build(run, utility, out, execute=command):
         (out/'profile_handoff.json').write_text(json.dumps(handoff,indent=2)+'\n')
     for sample in ids:
         temp = scratch/sample; temp.mkdir()
-        dest = out/'per_sample'/sample; dest.mkdir()
+        dest = out/'per_sample'/sample
+        if certified is None: dest.mkdir()
         logs = out/'logs'/sample; logs.mkdir()
-        source_log = work[sample]/'humann-effective.log'
+        if certified is None:
+            source_log = work[sample]/'humann-effective.log'
+        else:
+            source_log = run/'sample_manifests'/sample/'humann-effective.log'
+            task_command = certified[sample]['evidence']['humann']['command']
         settings = verify_log(source_log)
+        if certified is not None:
+            require(settings == certified[sample]['evidence']['humann_effective_settings'], 'Certified effective settings changed')
         shutil.copyfile(source_log, logs/'humann-effective.log')
-        shutil.copyfile(work[sample]/'.command.sh', logs/'command.sh')
+        if certified is None:
+            shutil.copyfile(work[sample]/'.command.sh', logs/'command.sh')
+        else:
+            (logs/'command.sh').write_text(task_command)
         stats = {'effective_settings':settings,'native_sha256':{},'community_denominators':{},'feature_counts':{}}
         raw_paths = {}
         for feature in NATIVE:
@@ -198,7 +212,8 @@ def build(run, utility, out, execute=command):
             rows = table(src, sample, feature)
             raw_paths[feature] = src
             stats['native_sha256'][feature] = sha(src)
-            shutil.copyfile(src, dest/f'{feature}.native.tsv')
+            if certified is None:
+                shutil.copyfile(src, dest/f'{feature}.native.tsv')
             write_sorted(temp/f'{feature}.native.tsv', sample, rows)
         genes = table(raw_paths['genefamilies'],sample,'genefamilies')
         for feature, (flag, mapping) in REGROUP.items():
@@ -219,7 +234,7 @@ def build(run, utility, out, execute=command):
             stats['community_denominators'][feature] = verify_cpm(raw,cpm)
             stats['feature_counts'][feature] = len(raw)
             write_sorted(temp/f'{feature}.cpm.tsv',sample,cpm)
-            if feature in NATIVE:
+            if feature in NATIVE and certified is None:
                 shutil.copyfile(temp/f'{feature}.cpm.tsv',dest/f'{feature}.cpm.tsv')
         report['samples'][sample] = stats
     names = [f'{f}.{unit}.tsv' for f in ABUNDANCE for unit in ('native','cpm')] + ['pathcoverage.native.tsv']
