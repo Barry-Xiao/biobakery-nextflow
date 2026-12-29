@@ -77,3 +77,23 @@ Then full-depth benchmark (009) and preliminary 86-sample cohort (010).
 Keep marker mappings and clean FASTQs for later depth-standardized diversity
 analyses. No rarefaction or custom sulfur reference, HUMAnN patch, downgrade,
 software-lock or database change in this update.
+
+## 008A-1: Nextflow task runtime correction
+
+The first full-host pilot failed before the biological task with Nextflow's
+`Command 'ps' required by nextflow to collect task metrics cannot be found`.
+Keep resource monitoring enabled. The image now includes `procps-ng` and
+checks `ps` process queries and common shell utilities during its self-test.
+Use the existing image's explicit lock for the repair: pass its absolute path
+as the optional third argument to `build_preprocessing.sh`. The build verifies
+its SHA256, reinstalls the archived explicit package set, adds procps-ng with
+existing packages frozen, checks old scientific executable hashes and rejects
+any missing prior package URL before publishing. Retain the old SIF and all
+sidecars. New image and build paths must be distinct. Use `sbatch --wrap`
+to run the repository script by absolute path (direct sbatch submission copies
+it into the Slurm spool, breaking script-relative resource lookup).
+Set PREPROCESS_SIF to the new image only after all self-tests and publication
+succeed. Start a fresh preprocessing pilot: the failed run's image fingerprint
+is immutable, and launcher-level resume is not implemented. Do not skip the
+self-tests or overwrite the old image. No changes to profiling, reference or
+scientific settings are needed.
