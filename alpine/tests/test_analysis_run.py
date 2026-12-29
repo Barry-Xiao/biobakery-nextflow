@@ -92,6 +92,38 @@ class PilotTests(unittest.TestCase):
         (run/'preprocessing-pilot.json').write_text('modified')
         with self.assertRaisesRegex(lp.PreflightError,'Run input changed'): ar.verify(run,self.here)
 
+    def test_full_depth_plan_snapshot_and_guard(self):
+        qc=self.base/'qc.sif'; qc.write_bytes(b'qc'); Path(str(qc)+'.sha256').write_text(hashlib.sha256(b'qc').hexdigest()+'  qc.sif\n')
+        self.env['PREPROCESS_SIF']=str(qc)
+        resource_path=self.base/'resources.json'; shutil.copyfile(BASE/'conf/resources-benchmark.json',resource_path)
+        for i in range(4):
+            f=self.raw/f'x{i}.fq'; f.write_text('@r\nA\n+\nI\n')
+            with self.sheet.open('a') as out: out.write(f'x{i},mgx,{f},\n')
+        with self.assertRaisesRegex(lp.PreflightError,'limited to three'): self.create()
+        with self.assertRaisesRegex(lp.PreflightError,'requires --reads-root'): self.create(analysis_plan=True,resource_path=str(resource_path))
+        run=self.create(analysis_plan=True,resource_path=str(resource_path),reads_root=str(self.raw))
+        identity=ar.verify(run,self.here)
+        self.assertEqual(identity['mode'],'analysis_plan')
+        self.assertEqual(ar.lp.check_sheet.validate(run/'samplesheet.csv'),5)
+        self.assertEqual(json.loads((run/'resources.json').read_text()),json.loads(resource_path.read_text()))
+        self.assertFalse((run/'controller.started').exists())
+        self.assertEqual((run/'functional-pilot.yaml').read_bytes(),(BASE/'conf/functional-pilot.yaml').read_bytes())
+        self.assertEqual((run/'preprocessing-pilot.json').read_bytes(),(BASE/'conf/preprocessing-pilot.json').read_bytes())
+        self.assertIn('resources-analysis.config',identity['files'])
+        (run/'resources-analysis.config').write_text('modified')
+        with self.assertRaisesRegex(lp.PreflightError,'Run input changed'): ar.verify(run,self.here)
+
+    def test_full_depth_plan_requires_resource_file_and_unique_inodes(self):
+        with self.assertRaisesRegex(lp.PreflightError,'Resource file is required'): self.create(analysis_plan=True,reads_root=str(self.raw))
+        link=self.raw/'hardlink.fq'; os.link(self.read,link)
+        with self.sheet.open('a') as f: f.write(f'other,mgx,{link},\n')
+        with self.assertRaisesRegex(lp.PreflightError,'inode reused'): ar.input_paths(self.sheet,str(self.raw),True)
+
+    def test_launcher_rejects_full_execution_before_any_host_checks(self):
+        out=subprocess.run(['bash',str(BASE/'run.sh'),'--input','fake.csv','--analysis','--resources','fake.json'],text=True,capture_output=True)
+        self.assertEqual(out.returncode,2)
+        self.assertIn('execution is gated',out.stderr)
+
     def test_raw_path_and_symlink_protection(self):
         alias=self.base/'alias'; alias.symlink_to(self.raw,target_is_directory=True)
         for target in (self.raw,self.raw/'sub',alias/'sub',self.m.root,self.repo/'outputs'):
@@ -140,7 +172,7 @@ class PilotTests(unittest.TestCase):
     def shell_fixture(self,fail_probe=False):
         # The fake sbatch runs the controller synchronously; Nextflow records
         # invocation order and creates synthetic output, never parses DSL.
-        for rel in ('run.sh','bin/controller.sh','bin/runtime_env.sh','bin/analysis_run.py','bin/launcher_preflight.py','bin/check_sheet.py','bin/database_manager.py'):
+        for rel in ('run.sh','bin/controller.sh','bin/runtime_env.sh','bin/analysis_run.py','bin/launcher_preflight.py','bin/check_sheet.py','bin/database_manager.py','bin/analysis_resources.py'):
             dst=self.here/rel; dst.parent.mkdir(exist_ok=True,parents=True); shutil.copy2(BASE/rel,dst)
         subprocess.run(['git','-C',str(self.repo),'add','.'],check=True)
         subprocess.run(['git','-C',str(self.repo),'-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','scripts'],check=True)
@@ -159,7 +191,8 @@ for k in ('NXF_HOME','NXF_TEMP','NXF_WORK','APPTAINER_CACHEDIR','APPTAINER_TMPDI
 if args==['-version']:
     print('version 25.10.2 build 10555'); sys.exit(0)
 if 'config' in args:
-    vals={'process.executor':'slurm','process.container':os.environ['PROFILE_SIF'],'apptainer.enabled':'true','apptainer.autoMounts':'false','apptainer.runOptions':os.environ['BB_RUN_OPTIONS'],'params.metaphlan_db':os.environ['METAPHLAN_DB'],'params.humann_db_chocophlan':os.environ['CHOCO_DB'],'params.humann_db_protein':os.environ['UNIREF_DB'],'params.humann_db_utilitymapping':os.environ['UTILITY_DB'],'params.metaphlan_db_location':'container','params.humann_db_location':'container'}
+    container=os.environ['PREPROCESS_SIF'] if 'resources-preprocessing.config' in args[args.index('-C')+1] else os.environ['PROFILE_SIF']
+    vals={'process.executor':'slurm','process.container':container,'apptainer.enabled':'true','apptainer.autoMounts':'false','apptainer.runOptions':os.environ['BB_RUN_OPTIONS'],'params.metaphlan_db':os.environ['METAPHLAN_DB'],'params.humann_db_chocophlan':os.environ['CHOCO_DB'],'params.humann_db_protein':os.environ['UNIREF_DB'],'params.humann_db_utilitymapping':os.environ['UTILITY_DB'],'params.metaphlan_db_location':'container','params.humann_db_location':'container'}
     for k,v in vals.items(): print(k,'=',repr(v))
     sys.exit(0)
 flow=Path(args[args.index('run')+1]).name
@@ -181,6 +214,38 @@ else: raise AssertionError('profiling must not start in integration-only mode')
         init=self.base/'bash-env'; init.write_text('module() { export NXF_HOME=/bad@host NXF_TEMP=/bad@host NXF_WORK=/bad@host APPTAINER_CACHEDIR=/bad@host APPTAINER_TMPDIR=/bad@host; }\n')
         env=dict(os.environ,BASH_ENV=str(init),PATH=str(tools)+':'+os.environ['PATH'],MOCK_LOG=str(log),MOCK_BUILDER=BUILDER,MOCK_FAIL_PROBE='1' if fail_probe else '0')
         return env,log
+
+    def test_plan_only_shell_missing_references_does_not_submit(self):
+        qc=self.base/'qc.sif'; qc.write_bytes(b'qc'); Path(str(qc)+'.sha256').write_text(hashlib.sha256(b'qc').hexdigest()+'  qc.sif\n')
+        self.env['PREPROCESS_SIF']=str(qc)
+        resource_path=self.base/'resources.json'; shutil.copyfile(BASE/'conf/resources-benchmark.json',resource_path)
+        env,log=self.shell_fixture()
+        out=subprocess.run(['bash',str(self.here/'run.sh'),'--input',str(self.sheet),'--analysis','--plan-only','--resources',str(resource_path),'--reads-root',str(self.raw)],env=env,text=True,capture_output=True)
+        self.assertEqual(out.returncode,0,out.stderr+'\n'+out.stdout)
+        self.assertIn('ANALYSIS_PLAN_ONLY_COMPLETED',out.stdout)
+        self.assertIn('ANALYSIS_PLAN_CONFIGS_DEFERRED',out.stdout)
+        self.assertFalse(log.exists())
+        self.assertFalse(self.m.root.exists())
+        run=next((Path(self.env['RUN_ROOT'])/'analysis').iterdir())
+        self.assertFalse((run/'controller.started').exists())
+
+    def test_plan_only_shell_ready_config_checks_no_submit(self):
+        for n in self.m.components: self.m.build_component(n,[sys.executable,'-c',BUILDER])
+        initial=self.m.finalize()
+        qc=self.base/'qc.sif'; qc.write_bytes(b'qc'); Path(str(qc)+'.sha256').write_text(hashlib.sha256(b'qc').hexdigest()+'  qc.sif\n')
+        self.env['PREPROCESS_SIF']=str(qc)
+        resource_path=self.base/'resources.json'; shutil.copyfile(BASE/'conf/resources-benchmark.json',resource_path)
+        env,log=self.shell_fixture()
+        out=subprocess.run(['bash',str(self.here/'run.sh'),'--input',str(self.sheet),'--analysis','--plan-only','--resources',str(resource_path),'--reads-root',str(self.raw)],env=env,text=True,capture_output=True)
+        self.assertEqual(out.returncode,0,out.stderr+'\n'+out.stdout)
+        self.assertIn('ANALYSIS_PLAN_ONLY_COMPLETED',out.stdout)
+        self.assertIn('ANALYSIS_PLAN_CONFIGS_PASSED',out.stdout)
+        self.assertFalse(log.exists())
+        self.assertEqual(self.m.status(),initial)
+        run=next((Path(self.env['RUN_ROOT'])/'analysis').iterdir())
+        self.assertFalse((run/'controller.started').exists())
+        for name in ('nextflow-config.txt','preprocessing-config.txt','functional-tables-config.txt'):
+            self.assertTrue((run/'provenance'/name).is_file())
 
     def test_controller_missing_route_then_seal_and_probe(self):
         env,log=self.shell_fixture()

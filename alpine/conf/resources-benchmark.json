@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "preprocessing": {
+    "queue_size": 5,
+    "submit_rate_per_minute": 10,
+    "processes": {
+      "PREPROCESS_SAMPLE": {"cpus": 8, "memory_gib": 48, "time_minutes": 480, "max_forks": 5},
+      "PREPROCESS_REPORT": {"cpus": 2, "memory_gib": 4, "time_minutes": 60, "max_forks": 1}
+    }
+  },
+  "analysis": {
+    "queue_size": 10,
+    "submit_rate_per_minute": 10,
+    "processes": {
+      "check_reads": {"cpus": 2, "memory_gib": 2, "time_minutes": 120, "max_forks": 5},
+      "metaphlan": {"cpus": 8, "memory_gib": 32, "time_minutes": 480, "max_forks": 5},
+      "humann": {"cpus": 16, "memory_gib": 64, "time_minutes": 1440, "max_forks": 5},
+      "metaphlan_merge": {"cpus": 2, "memory_gib": 8, "time_minutes": 120, "max_forks": 1},
+      "humann_join": {"cpus": 2, "memory_gib": 16, "time_minutes": 120, "max_forks": 1},
+      "version_log": {"cpus": 1, "memory_gib": 1, "time_minutes": 10, "max_forks": 1}
+    }
+  },
+  "functional_tables": {
+    "queue_size": 1,
+    "submit_rate_per_minute": 10,
+    "processes": {
+      "FUNCTIONAL_TABLES": {"cpus": 2, "memory_gib": 16, "time_minutes": 240, "max_forks": 1}
+    }
+  }
+}

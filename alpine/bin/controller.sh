@@ -26,6 +26,7 @@ type module >/dev/null 2>&1 || fail 'Environment modules unavailable'
 python3 -s "$here/bin/analysis_run.py" verify --alpine-dir "$here" --run "$run"
 source "$run/settings.env"
 mode=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["mode"])' "$run/run-identity.json")
+[[ $mode != analysis_plan ]] || fail 'Plan-only snapshot cannot execute; full-depth execution is gated'
 if [[ $mode == preprocessing_pilot || $mode == integrated_pilot ]]; then
     python3 -s "$here/bin/analysis_run.py" qc-image-check --alpine-dir "$here" --run "$run"
 fi

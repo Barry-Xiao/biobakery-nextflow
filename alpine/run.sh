@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Explicit development pilots; no production mode yet.
+# Explicit development pilots and full-depth plan-only interface.
 set -euo pipefail
 umask 077
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
@@ -7,14 +7,18 @@ usage() {
     echo 'Usage: bash /absolute/@-free-alias/repo/alpine/run.sh --input SAMPLE.csv --preflight-only'
     echo 'Or: --input SAMPLE.csv --profiling-only [--integration-only | --functional-pilot] [--outdir DIR] [--run-name NAME] [--reads-root DIR]'
     echo 'Or: --input SAMPLE.csv (--preprocessing-pilot | --integrated-pilot) [--outdir DIR] [--run-name NAME] [--reads-root DIR]'
-    echo 'Use public/synthetic non-sensitive pilot reads only. Production mode and resume are not enabled.'
+    echo 'Or: --input SAMPLE.csv --analysis --plan-only --resources FILE.json --reads-root DIR [--outdir DIR] [--run-name NAME]'
+    echo 'Use public/synthetic non-sensitive reads for executable development pilots. Full-depth analysis planning only; execution and resume are not enabled yet.'
 }
 if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then usage; exit 0; fi
-sheet=; preflight=0; profiling=0; integration=0; functional=0; preprocessing=0; integrated=0; run_args=()
+sheet=; preflight=0; profiling=0; integration=0; functional=0; preprocessing=0; integrated=0; analysis=0; plan_only=0; resources=; run_args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --input) [[ $# -ge 2 && -z $sheet && $2 != --* ]] || fail 'Supply one --input SAMPLE.csv'; sheet=$2; shift 2;;
         --preflight-only) [[ $preflight == 0 ]] || fail 'Duplicate --preflight-only'; preflight=1; shift;;
+        --analysis) [[ $analysis == 0 ]] || fail 'Duplicate --analysis'; analysis=1; shift;;
+        --plan-only) [[ $plan_only == 0 ]] || fail 'Duplicate --plan-only'; plan_only=1; shift;;
+        --resources) [[ $# -ge 2 && -z $resources && $2 != --* ]] || fail 'Supply one --resources FILE.json'; resources=$2; shift 2;;
         --integrated-pilot) [[ $integrated == 0 ]] || fail 'Duplicate --integrated-pilot'; integrated=1; shift;;
         --preprocessing-pilot) [[ $preprocessing == 0 ]] || fail 'Duplicate --preprocessing-pilot'; preprocessing=1; shift;;
         --profiling-only) [[ $profiling == 0 ]] || fail 'Duplicate --profiling-only'; profiling=1; shift;;
@@ -24,7 +28,14 @@ while [[ $# -gt 0 ]]; do
         *) usage >&2; fail "Unsupported argument: $1";;
     esac
 done
-[[ -n $sheet && $((preflight+profiling+preprocessing+integrated)) == 1 ]] || { usage >&2; fail 'Explicit preflight-only, profiling-only or preprocessing-pilot or integrated-pilot mode required'; }
+[[ -n $sheet && $((preflight+profiling+preprocessing+integrated+analysis)) == 1 ]] || { usage >&2; fail 'Select exactly one run mode'; }
+if [[ $analysis == 1 ]]; then
+    [[ $plan_only == 1 && -n $resources ]] || fail 'Full-depth execution is gated until sample manifests are implemented; use --analysis --plan-only --resources FILE.json'
+    [[ $resources = /* ]] || resources="$(pwd -L)/$resources"
+    run_args+=(--analysis-plan --resources "$resources")
+else
+    [[ $plan_only == 0 && -z $resources ]] || fail '--plan-only and --resources require --analysis'
+fi
 if [[ $preflight == 1 && ( $integration == 1 || $functional == 1 || ${#run_args[@]} != 0 ) ]]; then fail 'Run options require an explicit pilot mode'; fi
 [[ $profiling == 1 || $((functional+integration)) == 0 ]] || fail 'Functional/integration flags require profiling-only'
 [[ $((functional+integration)) -le 1 ]] || fail 'Choose integration-only or functional-pilot, not both'
@@ -43,7 +54,7 @@ command -v python3 >/dev/null || fail 'Host Python >=3.9 required'
 plan=$(python3 -s "$here/bin/launcher_preflight.py" --alpine-dir "$here" --input "$sheet")
 if [[ $preprocessing == 1 ]]; then run_args+=(--preprocessing-pilot); fi
 if [[ $integrated == 1 ]]; then run_args+=(--integrated-pilot); fi
-if [[ $profiling == 1 || $preprocessing == 1 || $integrated == 1 ]]; then
+if [[ $profiling == 1 || $preprocessing == 1 || $integrated == 1 || $analysis == 1 ]]; then
     python3 -s "$here/bin/analysis_run.py" validate --alpine-dir "$here" --input "$sheet" "${run_args[@]}"
 fi
 # Validate actual host tools; do not submit any Slurm job. Isolate Nextflow's
@@ -81,6 +92,27 @@ if [[ $integration == 1 ]]; then run_args+=(--integration-only); fi
 if [[ $functional == 1 ]]; then run_args+=(--functional-pilot); fi
 run=$(printf '%s\n' "$plan" | python3 -s "$here/bin/analysis_run.py" create --alpine-dir "$here" --input "$sheet" "${run_args[@]}")
 printf 'Analysis run directory: %s\n' "$run"
+if [[ $analysis == 1 ]]; then
+    # This plan-only run cannot execute or prepare references. Resolve actual
+    # configs only if the sealed release is already ready; no Slurm submission.
+    action=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["action"])' "$run/initial-status.json")
+    if [[ $action == reuse ]]; then
+        python3 -s "$here/bin/analysis_run.py" ready --alpine-dir "$here" --run "$run" > "$run/ready-status.json"
+        python3 -s "$here/bin/analysis_run.py" qc-image-check --alpine-dir "$here" --run "$run"
+        source "$run/binds.env"
+        (cd "$scratch"; "$NEXTFLOW_BIN" -C "$run/resources-analysis.config" config -profile alpine_analysis -flat "${here%/alpine}") > "$run/provenance/nextflow-config.txt"
+        (cd "$scratch"; "$NEXTFLOW_BIN" -C "$run/resources-preprocessing.config" config -flat "${here%/alpine}") > "$run/provenance/preprocessing-config.txt"
+        (cd "$scratch"; "$NEXTFLOW_BIN" -C "$run/resources-functional_tables.config" config -flat "${here%/alpine}") > "$run/provenance/functional-tables-config.txt"
+        for check in config-check qc-config-check functional-config-check; do
+            python3 -s "$here/bin/analysis_run.py" "$check" --alpine-dir "$here" --run "$run"
+        done
+        echo 'ANALYSIS_PLAN_CONFIGS_PASSED (configuration parsing and runtime identity checks; no tasks executed)'
+    else
+        echo 'ANALYSIS_PLAN_CONFIGS_DEFERRED (reference not ready; no preparation requested)'
+    fi
+    echo 'ANALYSIS_PLAN_ONLY_COMPLETED (no jobs submitted; full-depth execution remains gated)'
+    exit 0
+fi
 # Do not export temporary preflight directories to the controller; it initializes
 # all runtime paths after loading modules, using the saved nonsecret settings.
 unset TMPDIR TEMP TMP NXF_HOME NXF_TEMP NXF_WORK APPTAINER_CACHEDIR APPTAINER_TMPDIR

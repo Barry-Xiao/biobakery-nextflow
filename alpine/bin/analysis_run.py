@@ -23,10 +23,17 @@ SETTINGS = ('DB_ROOT','DB_VERSION','RUN_ROOT','PROFILE_SIF','SLURM_ACCOUNT',
 FILES = ('samplesheet.csv','reference-lock.yaml','settings.env','input-paths.json','initial-status.json')
 
 
-PROFILES = {'integration_only':'smoke.yaml','profiling_only':'smoke.yaml','functional_pilot':'functional-pilot.yaml','preprocessing_pilot':'preprocessing-pilot.json','integrated_pilot':'functional-pilot.yaml'}
+PROFILES = {'integration_only':'smoke.yaml','profiling_only':'smoke.yaml','functional_pilot':'functional-pilot.yaml','preprocessing_pilot':'preprocessing-pilot.json','integrated_pilot':'functional-pilot.yaml','analysis_plan':'functional-pilot.yaml'}
 
 def profiles(mode):
-    return (PROFILES[mode], 'preprocessing-pilot.json') if mode=='integrated_pilot' else (PROFILES[mode],)
+    return (PROFILES[mode], 'preprocessing-pilot.json') if mode in ('integrated_pilot','analysis_plan') else (PROFILES[mode],)
+
+def snapshot_files(mode):
+    if mode == 'analysis_plan':
+        import analysis_resources as resources
+        return (*FILES, *profiles(mode), *resources.SNAPSHOTS)
+    return (*FILES, *profiles(mode))
+
 
 def need(test, msg):
     lp.require(test,msg)
@@ -53,19 +60,27 @@ def overlap(a,b):
     return contains(a,b) or contains(b,a)
 
 
-def input_paths(sheet, explicit_root=None):
+def input_paths(sheet, explicit_root=None, full_depth=False):
     reads = []
     with sheet.open(newline='',encoding='utf-8-sig') as f:
         reader=csv.DictReader(f)
         need(reader.fieldnames == ['sample','assay','read_1','read_2'], 'Use native four-column sample sheet from generate_samplesheet.py')
         for row in reader:
+            if full_depth:
+                need(None not in row and all(v is not None for v in row.values()) and row['assay']=='mgx', 'Use complete MGX sample rows')
+                need(row['sample'] not in ('summary','reports'), 'Reserved sample ID')
             for key in ('read_1','read_2'):
                 if row[key]:
                     p=lp.safe_path(row[key],key)
                     need(p.is_file() and os.access(p,os.R_OK), f'Unreadable input: {p}')
                     reads.append(p)
     need(reads,'No reads')
-    need(len(reads)<=6 and lp.check_sheet.validate(sheet)<=3,'Development pilot limited to three samples; do not use production data')
+    count=lp.check_sheet.validate(sheet)
+    if full_depth:
+        need(bool(explicit_root), 'Full-depth analysis requires --reads-root')
+        need(len({(p.stat().st_dev,p.stat().st_ino) for p in reads})==len(reads), 'FASTQ inode reused')
+    else:
+        need(len(reads)<=6 and count<=3,'Development pilot limited to three samples; do not use production data')
     roots = {p.parent for p in reads}
     if explicit_root:
         root=lp.safe_path(explicit_root,'--reads-root')
@@ -76,11 +91,11 @@ def input_paths(sheet, explicit_root=None):
     return reads,roots
 
 
-def validate_paths(env,here,sheet,outdir=None,reads_root=None):
+def validate_paths(env,here,sheet,outdir=None,reads_root=None,full_depth=False):
     here=Path(here); sheet=Path(sheet)
     parent=lp.safe_path(outdir or str(Path(env['RUN_ROOT'])/'analysis'),'Analysis parent')
     roots=[Path(env['RUN_ROOT']),Path(env['DB_ROOT']),parent]
-    reads,raw=input_paths(sheet,reads_root)
+    reads,raw=input_paths(sheet,reads_root,full_depth)
     need(all(not overlap(source,here.parent) for source in raw),'Pilot reads must be outside the workflow repository')
     for target in roots:
         for source in raw:
@@ -104,14 +119,26 @@ def qc_image(env,here,parent,raw):
     return {'preprocess_sif':str(image),'preprocess_sif_sha256':lp.image_identity(image)}
 
 
-def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integration_only=False,functional_pilot=False,preprocessing_pilot=False,integrated_pilot=False):
-    need(sum((integration_only,functional_pilot,preprocessing_pilot,integrated_pilot))<=1,'Conflicting pilot modes')
-    mode='integrated_pilot' if integrated_pilot else 'preprocessing_pilot' if preprocessing_pilot else 'functional_pilot' if functional_pilot else 'integration_only' if integration_only else 'profiling_only'
-    parent,reads,raw=validate_paths(env,here,sheet,outdir,reads_root)
+def resource_data(env, path):
+    import analysis_resources as resources
+    data=resources.load(lp.safe_path(str(path or ''),'--resources'))
+    # A task longer than its controller allocation can never be completed by it.
+    d,hms=env['CONTROLLER_TIME'].split('-'); h,m,s=map(int,hms.split(':'))
+    controller_seconds=int(d)*86400+h*3600+m*60+s
+    need(all(r['time_minutes']*60 < controller_seconds for phase in resources.PHASES for r in data[phase]['processes'].values()), 'Individual task time must be shorter than controller allocation')
+    return data
+
+
+def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integration_only=False,functional_pilot=False,preprocessing_pilot=False,integrated_pilot=False,analysis_plan=False,resource_path=None):
+    need(sum((integration_only,functional_pilot,preprocessing_pilot,integrated_pilot,analysis_plan))<=1,'Conflicting pilot modes')
+    mode='analysis_plan' if analysis_plan else 'integrated_pilot' if integrated_pilot else 'preprocessing_pilot' if preprocessing_pilot else 'functional_pilot' if functional_pilot else 'integration_only' if integration_only else 'profiling_only'
+    parent,reads,raw=validate_paths(env,here,sheet,outdir,reads_root,analysis_plan)
+    need(bool(resource_path)==analysis_plan, 'Resource file is required for analysis plan only')
+    data=resource_data(env,resource_path) if analysis_plan else None
     here=Path(here); repo=here.parent; sheet=Path(sheet)
-    if preprocessing_pilot or integrated_pilot:
+    if preprocessing_pilot or integrated_pilot or analysis_plan:
         initial=initial | qc_image(env,here,parent,raw)
-    name=name or 'pilot'
+    name=name or ('analysis_plan' if analysis_plan else 'pilot')
     need(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',name) is not None,'Unsafe --run-name')
     commit=git_commit(repo)
     parent.mkdir(parents=True,exist_ok=True)
@@ -119,15 +146,18 @@ def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integrat
     prov=run/'provenance'; prov.mkdir()
     shutil.copyfile(sheet,run/'samplesheet.csv')
     need(lp.check_sheet.validate(run/'samplesheet.csv')==initial['sample_count'],'Sample sheet changed during submission')
-    need(input_paths(run/'samplesheet.csv',reads_root)==(reads,raw),'Input paths changed during submission')
+    need(input_paths(run/'samplesheet.csv',reads_root,analysis_plan)==(reads,raw),'Input paths changed during submission')
     for profile in profiles(mode):
         shutil.copyfile(here/'conf'/profile,run/profile)
+    if analysis_plan:
+        import analysis_resources as resources
+        resources.snapshot(data,run,here)
     shutil.copyfile(here/'conf/references/v1.yaml',run/'reference-lock.yaml')
     (run/'settings.env').write_text(''.join(f'export {k}={shlex.quote(env.get(k,"v1" if k=="DB_VERSION" else ""))}\n' for k in SETTINGS))
     db.atomic_json(run/'input-paths.json',{'reads':[str(p) for p in reads],'roots':sorted(map(str,raw)),'reads_root':reads_root})
     db.atomic_json(run/'initial-status.json',initial)
     db.atomic_json(run/'run-identity.json',{'commit':commit,'repo':str(repo),'mode':mode,
-        'files':{f:db.hash_file(run/f) for f in (*FILES,*profiles(mode))}})
+        'files':{f:db.hash_file(run/f) for f in snapshot_files(mode)}})
     need(db.hash_file(run/'reference-lock.yaml')==initial['reference']['lock_sha256'],'Lock changed during submission')
     print(run)
 
@@ -135,7 +165,7 @@ def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integrat
 def verify(run,here):
     identity=db.read_json(run/'run-identity.json')[0]
     need(identity['repo']==str(here.parent) and identity['commit']==git_commit(here.parent),'Workflow revision changed; use a fresh run')
-    need(identity['mode'] in PROFILES and set(identity['files'])==set((*FILES,*profiles(identity['mode']))),'Invalid run identity')
+    need(identity['mode'] in PROFILES and set(identity['files'])==set(snapshot_files(identity['mode'])),'Invalid run identity')
     for name,sha in identity['files'].items():
         need(db.hash_file(run/name)==sha,f'Run input changed: {name}')
     need(db.hash_file(here/'conf/references/v1.yaml')==db.hash_file(run/'reference-lock.yaml'),'Reference lock changed')
@@ -160,7 +190,7 @@ def ready(run,here,env):
         need(db.hash_file(run/'provenance/database-manifest.json')==new['manifest_sha256'],'Manifest changed')
     db.atomic_json(run/'provenance/reference-status.json',new)
     inputs=db.read_json(run/'input-paths.json')[0]
-    _,reads,roots=validate_paths(env,here,run/'samplesheet.csv',str(run.parent),inputs['reads_root'])
+    _,reads,roots=validate_paths(env,here,run/'samplesheet.csv',str(run.parent),inputs['reads_root'],identity['mode']=='analysis_plan')
     need([str(p) for p in reads]==inputs['reads'] and sorted(map(str,roots))==inputs['roots'],'Input paths changed after submission')
     # Only this run is writable. Explicit readonly mounts override any raw
     # aliases; disable automatic mounts to avoid Nextflow adding rw inputs.
@@ -192,9 +222,9 @@ def check_qc_image(run,here,env):
     need(all(initial.get(k)==v for k,v in current.items()),'QC image changed after submission')
 
 
-def check_config(run,env,qc=False):
+def check_config(run,env,qc=False,functional=False):
     """Fail closed if effective Nextflow settings do not match the bind plan."""
-    text=(run/'provenance'/('preprocessing-config.txt' if qc else 'nextflow-config.txt')).read_text()
+    text=(run/'provenance'/('preprocessing-config.txt' if qc else 'functional-tables-config.txt' if functional else 'nextflow-config.txt')).read_text()
     expected={'process.executor':'slurm','process.container':env['PREPROCESS_SIF' if qc else 'PROFILE_SIF'],
               'apptainer.enabled':'true','apptainer.autoMounts':'false',
               'apptainer.runOptions':env['BB_RUN_OPTIONS'],
@@ -209,17 +239,19 @@ def check_config(run,env,qc=False):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=['validate','create','verify','ready','config-check','qc-image-check','qc-config-check']); p.add_argument('--alpine-dir',required=True); p.add_argument('--input'); p.add_argument('--outdir'); p.add_argument('--run-name'); p.add_argument('--reads-root'); p.add_argument('--run'); p.add_argument('--integration-only',action='store_true'); p.add_argument('--functional-pilot',action='store_true'); p.add_argument('--preprocessing-pilot',action='store_true'); p.add_argument('--integrated-pilot',action='store_true'); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=['validate','create','verify','ready','config-check','qc-image-check','qc-config-check','functional-config-check']); p.add_argument('--alpine-dir',required=True); p.add_argument('--input'); p.add_argument('--outdir'); p.add_argument('--run-name'); p.add_argument('--reads-root'); p.add_argument('--run'); p.add_argument('--integration-only',action='store_true'); p.add_argument('--functional-pilot',action='store_true'); p.add_argument('--preprocessing-pilot',action='store_true'); p.add_argument('--integrated-pilot',action='store_true'); p.add_argument('--analysis-plan',action='store_true'); p.add_argument('--resources'); a=p.parse_args()
     try:
         here=Path(a.alpine_dir)
         if a.action=='validate':
-            parent,_,raw=validate_paths(os.environ,here,Path(a.input),a.outdir,a.reads_root)
-            if a.preprocessing_pilot or a.integrated_pilot: qc_image(os.environ,here,parent,raw)
-        elif a.action=='create': create(os.environ,here,Path(a.input),json.load(sys.stdin),a.outdir,a.run_name,a.reads_root,a.integration_only,a.functional_pilot,a.preprocessing_pilot,a.integrated_pilot)
+            parent,_,raw=validate_paths(os.environ,here,Path(a.input),a.outdir,a.reads_root,a.analysis_plan)
+            need(bool(a.resources)==a.analysis_plan,'Resource file is required for analysis plan only')
+            if a.analysis_plan: resource_data(os.environ,a.resources)
+            if a.preprocessing_pilot or a.integrated_pilot or a.analysis_plan: qc_image(os.environ,here,parent,raw)
+        elif a.action=='create': create(os.environ,here,Path(a.input),json.load(sys.stdin),a.outdir,a.run_name,a.reads_root,a.integration_only,a.functional_pilot,a.preprocessing_pilot,a.integrated_pilot,a.analysis_plan,a.resources)
         elif a.action=='verify': verify(Path(a.run),here)
         elif a.action=='ready': ready(Path(a.run),here,os.environ)
         elif a.action=='qc-image-check': check_qc_image(Path(a.run),here,os.environ)
-        else: check_config(Path(a.run),os.environ,a.action=='qc-config-check')
+        else: check_config(Path(a.run),os.environ,a.action=='qc-config-check',a.action=='functional-config-check')
     except (lp.PreflightError,db.DatabaseError,OSError,ValueError,KeyError,TypeError,subprocess.CalledProcessError) as e:
         print(f'ERROR: {e}',file=sys.stderr); return 2
     return 0
