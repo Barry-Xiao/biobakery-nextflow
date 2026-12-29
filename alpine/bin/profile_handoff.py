@@ -115,6 +115,16 @@ def sheet(run):
     print('PROFILE_HANDOFF_SHEET_PASSED',len(output))
 
 
+def profiling_args(command, tool):
+    """Extract the exact primary input command; shared with sample completion."""
+    command = command.replace('\\\n', ' ')
+    lines = [shlex.split(line) for line in command.splitlines() if line.strip().startswith(tool+' ')]
+    if tool == 'metaphlan':
+        lines = [a for a in lines if '--input_type' in a and a[a.index('--input_type')+1]=='fastq']
+    require(len(lines)==1, f'Expected one {tool} input command')
+    return lines[0]
+
+
 def task_inputs(run, rows):
     """Inspect exact completed task commands, not guessed filenames."""
     result={r['sample']:{} for r in rows}
@@ -130,12 +140,8 @@ def task_inputs(run, rows):
                 require(re.fullmatch(r'[a-f0-9]{2}/[a-f0-9]+',h) is not None,'Invalid task hash')
                 paths=list((run/'analysis/work').glob(h+'*'))
                 require(len(paths)==1 and paths[0].is_dir(),'Missing or ambiguous task directory')
-                command=(paths[0]/'.command.sh').read_text().replace('\\\n',' ')
-                lines=[shlex.split(line) for line in command.splitlines() if line.strip().startswith(tool+' ')]
-                if tool=='metaphlan':
-                    lines=[a for a in lines if '--input_type' in a and a[a.index('--input_type')+1]=='fastq']
-                require(len(lines)==1,f'Expected one {tool} input command')
-                args=lines[0]; arg=args[1] if tool=='metaphlan' else args[args.index('--input')+1]
+                args=profiling_args((paths[0]/'.command.sh').read_text(),tool)
+                arg=args[1] if tool=='metaphlan' else args[args.index('--input')+1]
                 result[s][tool]=paths[0]/arg
     require(all(set(v)==set(patterns) for v in result.values()),'Missing profiling tasks')
     return result

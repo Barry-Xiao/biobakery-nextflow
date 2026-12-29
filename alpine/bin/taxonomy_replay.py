@@ -100,7 +100,7 @@ def command_check(lines, mode, analysis, mapping, research):
         require(Path(option('--bowtie2out')).name == mapping.name, 'Primary mapping output mismatch')
 
 
-def verify(a):
+def validate(a):
     require(a.index == INDEX, 'Unexpected reference index')
     n, avg = metadata(a.mapping)
     nh, h, hlines = read_profile(a.humann, False)
@@ -127,6 +127,11 @@ def verify(a):
               'average_read_length': avg, 'unclassified_percent': unknown, 'taxa': len(rtax),
               'primary_seconds': a.primary_seconds, 'replay_seconds': a.replay_seconds,
               'humann_sha256': sha(a.humann), 'research_sha256': sha(a.research)}
+    return report
+
+
+def verify(a):
+    report = validate(a)
     with a.report.open('x') as f:
         json.dump(report, f, indent=2, sort_keys=True); f.write('\n')
 
