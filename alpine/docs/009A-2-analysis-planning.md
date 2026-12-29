@@ -117,3 +117,8 @@ The current launcher supports only acpu/cpu-normal/cpu-long.
 
 These changes are operational only: biological processing version and
 sample reuse compatibility remain unchanged.
+
+009C-2 adds an explicit `--analysis --execution-test` mode for non-sensitive
+public/synthetic inputs using these same resource snapshots. Plan-only remains
+nonexecuting. Production execution, full cohort aggregation and recovery remain
+gated; see `009C-2-analysis-execution.md`.

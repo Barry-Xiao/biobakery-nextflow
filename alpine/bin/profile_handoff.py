@@ -101,10 +101,16 @@ def handoff(run, row):
     return r,inp,paths
 
 
-def sheet(run):
-    rows=sample_rows(run)
-    validation=load(run/'results/preprocessing/summary/validation.json')
-    require(validation['status']=='passed' and validation['samples']==[r['sample'] for r in rows], 'QC cohort validation mismatch')
+def sheet(run, pending_rows=None):
+    # Execution-test caller supplies verified pending rows only. It deliberately
+    # skips cohort aggregation; handoff() still verifies every sample's QC.
+    if pending_rows is None:
+        rows=sample_rows(run)
+        validation=load(run/'results/preprocessing/summary/validation.json')
+        require(validation['status']=='passed' and validation['samples']==[r['sample'] for r in rows], 'QC cohort validation mismatch')
+    else:
+        rows=pending_rows
+        require(rows and len({r['sample'] for r in rows})==len(rows), 'Invalid pending rows')
     require({p.name for p in (run/'profiling-inputs').iterdir()}=={r['sample'] for r in rows}, 'Missing/extra handoff directory')
     output=[]
     for row in rows:

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """009B-2: certify one native sample result, independent of cohort aggregation.
 
-Library only: caller must collect identities BEFORE processing, hold the run
-lock, perform existing live preflights, and call on a compute node after tasks
-and publication finish. No launcher integration, reuse, or execution gate change.
+Caller must collect identities BEFORE processing, hold the run lock, perform
+existing live preflights, and call on a compute node after tasks and publication
+finish. 009C-2 integrates the explicit analysis-test mode; production is gated.
 """
 import csv
 import os
@@ -226,13 +226,13 @@ def publish(run, input_record, initial_snapshot, here):
     """Publish a new certificate; never overwrite even an incomplete certificate.
 
     initial_snapshot must be captured before biological processing by the
-    trusted caller. Current integrated pilot snapshot support only; 009C must
-    extend mode handling, locking and runtime preflights before production.
+    trusted caller. Integrated-pilot and explicit analysis-test snapshots are
+    supported; production execution and recovery remain gated.
     """
     run = si.lp.safe_path(str(run),'Run directory'); here = Path(here)
     sample = input_record['sample']; si.sample_id(sample)
     protect_raw(run, input_record)
-    require(initial_snapshot['source_mode']=='integrated_pilot', 'Only executed integrated pilot snapshots supported')
+    require(initial_snapshot['source_mode'] in ('integrated_pilot','analysis_test'), 'Only executed integrated pilot or analysis-test snapshots supported')
     require(si.processing_from_snapshot(run,here)==initial_snapshot, 'Processing snapshot changed')
     processing = initial_snapshot['processing']
     root = run/ROOT; dest = root/sample

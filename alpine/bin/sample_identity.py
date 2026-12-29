@@ -227,15 +227,15 @@ def code_audit(repo):
 
 
 def processing_from_snapshot(run, here):
-    """Read an existing verified, ready integrated-pilot or plan snapshot.
+    """Read an existing verified, ready integrated-pilot, plan or analysis-test snapshot.
 
     Identity only: a plan cannot be executed or certified as a result. Live
     image/reference checks remain the responsibility of existing preflights.
-    Future execution must also snapshot the version and this audit before work.
+    009C-2 records this version and audit in the execution plan before work.
     """
     run, here = Path(run), Path(here)
     identity = ar.verify(run, here)
-    require(identity['mode'] in ('integrated_pilot', 'analysis_plan'),
+    require(identity['mode'] in ('integrated_pilot', *ar.FULL_DEPTH),
             'Requires a complete integrated scientific configuration')
     initial = db.read_json(run/'initial-status.json')[0]
     ready = db.read_json(run/'ready-status.json')[0]

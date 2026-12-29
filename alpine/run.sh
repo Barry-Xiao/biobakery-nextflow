@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Explicit development pilots and full-depth plan-only interface.
+# Explicit development pilots, full-depth planning and gated execution tests.
 set -euo pipefail
 umask 077
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
@@ -8,16 +8,20 @@ usage() {
     echo 'Or: --input SAMPLE.csv --profiling-only [--integration-only | --functional-pilot] [--outdir DIR] [--run-name NAME] [--reads-root DIR]'
     echo 'Or: --input SAMPLE.csv (--preprocessing-pilot | --integrated-pilot) [--outdir DIR] [--run-name NAME] [--reads-root DIR]'
     echo 'Or: --input SAMPLE.csv --analysis --plan-only --resources FILE.json --reads-root DIR [--outdir DIR] [--run-name NAME]'
-    echo 'Use public/synthetic non-sensitive reads for executable development pilots. Full-depth analysis planning only; execution and resume are not enabled yet.'
+    echo 'Or: --input SAMPLE.csv --analysis --execution-test --resources FILE.json --reads-root DIR [--reuse-from DIR ... | --no-reuse]'
+    echo 'Use public/synthetic non-sensitive reads for executable development pilots. Production analysis and resume remain gated; execution-test is for non-sensitive data only.'
 }
 if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then usage; exit 0; fi
-sheet=; preflight=0; profiling=0; integration=0; functional=0; preprocessing=0; integrated=0; analysis=0; plan_only=0; resources=; run_args=()
+sheet=; preflight=0; profiling=0; integration=0; functional=0; preprocessing=0; integrated=0; analysis=0; plan_only=0; execution_test=0; no_reuse=0; reuse_args=(); resources=; run_args=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --input) [[ $# -ge 2 && -z $sheet && $2 != --* ]] || fail 'Supply one --input SAMPLE.csv'; sheet=$2; shift 2;;
         --preflight-only) [[ $preflight == 0 ]] || fail 'Duplicate --preflight-only'; preflight=1; shift;;
         --analysis) [[ $analysis == 0 ]] || fail 'Duplicate --analysis'; analysis=1; shift;;
         --plan-only) [[ $plan_only == 0 ]] || fail 'Duplicate --plan-only'; plan_only=1; shift;;
+        --execution-test) [[ $execution_test == 0 ]] || fail 'Duplicate --execution-test'; execution_test=1; shift;;
+        --reuse-from) [[ $# -ge 2 && $2 != --* ]] || fail 'Missing --reuse-from DIR'; src=$2; [[ $src = /* ]] || src="$(pwd -L)/$src"; reuse_args+=(--reuse-from "$src"); shift 2;;
+        --no-reuse) [[ $no_reuse == 0 ]] || fail 'Duplicate --no-reuse'; no_reuse=1; shift;;
         --resources) [[ $# -ge 2 && -z $resources && $2 != --* ]] || fail 'Supply one --resources FILE.json'; resources=$2; shift 2;;
         --integrated-pilot) [[ $integrated == 0 ]] || fail 'Duplicate --integrated-pilot'; integrated=1; shift;;
         --preprocessing-pilot) [[ $preprocessing == 0 ]] || fail 'Duplicate --preprocessing-pilot'; preprocessing=1; shift;;
@@ -30,11 +34,19 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n $sheet && $((preflight+profiling+preprocessing+integrated+analysis)) == 1 ]] || { usage >&2; fail 'Select exactly one run mode'; }
 if [[ $analysis == 1 ]]; then
-    [[ $plan_only == 1 && -n $resources ]] || fail 'Full-depth execution is gated until sample manifests are implemented; use --analysis --plan-only --resources FILE.json'
+    [[ $((plan_only+execution_test)) == 1 && -n $resources ]] || fail 'Production execution is gated; use --analysis --plan-only or --analysis --execution-test with --resources FILE.json'
+    [[ $no_reuse == 0 || ${#reuse_args[@]} == 0 ]] || fail 'Choose --reuse-from or --no-reuse'
+    [[ $execution_test == 1 || ( $no_reuse == 0 && ${#reuse_args[@]} == 0 ) ]] || fail 'Reuse options require --execution-test'
     [[ $resources = /* ]] || resources="$(pwd -L)/$resources"
-    run_args+=(--analysis-plan --resources "$resources")
+    if [[ $plan_only == 1 ]]; then
+        run_args+=(--analysis-plan)
+    else
+        run_args+=(--analysis-test "${reuse_args[@]}")
+        if [[ $no_reuse == 1 ]]; then run_args+=(--no-reuse); fi
+    fi
+    run_args+=(--resources "$resources")
 else
-    [[ $plan_only == 0 && -z $resources ]] || fail '--plan-only and --resources require --analysis'
+    [[ $plan_only == 0 && $execution_test == 0 && $no_reuse == 0 && ${#reuse_args[@]} == 0 && -z $resources ]] || fail '--plan-only and --resources require --analysis'
 fi
 if [[ $preflight == 1 && ( $integration == 1 || $functional == 1 || ${#run_args[@]} != 0 ) ]]; then fail 'Run options require an explicit pilot mode'; fi
 [[ $profiling == 1 || $((functional+integration)) == 0 ]] || fail 'Functional/integration flags require profiling-only'
@@ -92,7 +104,7 @@ if [[ $integration == 1 ]]; then run_args+=(--integration-only); fi
 if [[ $functional == 1 ]]; then run_args+=(--functional-pilot); fi
 run=$(printf '%s\n' "$plan" | python3 -s "$here/bin/analysis_run.py" create --alpine-dir "$here" --input "$sheet" "${run_args[@]}")
 printf 'Analysis run directory: %s\n' "$run"
-if [[ $analysis == 1 ]]; then
+if [[ $plan_only == 1 ]]; then
     # This plan-only run cannot execute or prepare references. Resolve actual
     # configs only if the sealed release is already ready; no Slurm submission.
     action=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["action"])' "$run/initial-status.json")
@@ -116,7 +128,12 @@ fi
 # Do not export temporary preflight directories to the controller; it initializes
 # all runtime paths after loading modules, using the saved nonsecret settings.
 unset TMPDIR TEMP TMP NXF_HOME NXF_TEMP NXF_WORK APPTAINER_CACHEDIR APPTAINER_TMPDIR
-sbatch --job-name=bb_pilot --account="$SLURM_ACCOUNT" --partition="$SLURM_PARTITION" \
+job_name=bb_pilot
+if [[ $execution_test == 1 ]]; then
+    job_name=bb_execution_test
+    echo 'EXECUTION TEST ONLY: use public/synthetic non-sensitive reads; no cohort release or recovery.'
+fi
+sbatch --job-name="$job_name" --account="$SLURM_ACCOUNT" --partition="$SLURM_PARTITION" \
     --qos="$SLURM_LONG_QOS" --cpus-per-task="$CONTROLLER_CPUS" --mem="$CONTROLLER_MEM" --time="$CONTROLLER_TIME" \
     --output="$run/controller-%j.out" --error="$run/controller-%j.err" \
     "$here/bin/controller.sh" "$here" "$run"

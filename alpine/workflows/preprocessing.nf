@@ -4,6 +4,7 @@ params.script_dir = null
 params.profile = null
 params.outdir = null
 params.handoff_root = null
+params.sample_only = false
 params.host_index = '/db/host/combined_bowtie2/data/human_combined'
 
 process PREPROCESS_SAMPLE {
@@ -59,5 +60,7 @@ workflow {
         tuple(s,r1,r2)
     }
     PREPROCESS_SAMPLE(reads)
-    PREPROCESS_REPORT(PREPROCESS_SAMPLE.out.collect())
+    if (!params.sample_only) {
+        PREPROCESS_REPORT(PREPROCESS_SAMPLE.out.collect())
+    }
 }

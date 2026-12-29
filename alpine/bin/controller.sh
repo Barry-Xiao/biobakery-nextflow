@@ -8,10 +8,18 @@ here=$1; run=$2
 for p in "$here" "$run"; do [[ $p =~ ^/[A-Za-z0-9_./-]+$ && $p != / ]] || fail 'Unsafe controller path'; done
 repo=${here%/alpine}
 cd "$run"
-exec 9>controller.lock
+# Check the snapshot and paths before opening writable controller state.
+python3 -s "$here/bin/analysis_run.py" verify --alpine-dir "$here" --run "$run"
+mode=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["mode"])' "$run/run-identity.json")
+[[ $mode != analysis_plan ]] || fail 'Plan-only snapshot cannot execute; full-depth execution is gated'
+if [[ $mode == analysis_test ]]; then
+    python3 -s "$here/bin/analysis_execution.py" startup --alpine-dir "$here" --run "$run"
+fi
+[[ ! -L controller.lock ]] || fail 'Linked controller lock'
+exec 9>>controller.lock
 flock -n 9 || fail 'Another controller is active'
-[[ ! -e controller.started ]] || fail 'Controller already started; resume not enabled yet'
-: > controller.started
+[[ ! -e controller.started && ! -L controller.started ]] || fail 'Controller already started; resume not enabled yet'
+(set -C; : > controller.started)
 trap 'rc=$?; printf "%s\n" "$rc" > "$run/controller.exit"; exit "$rc"' EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
@@ -27,7 +35,10 @@ python3 -s "$here/bin/analysis_run.py" verify --alpine-dir "$here" --run "$run"
 source "$run/settings.env"
 mode=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["mode"])' "$run/run-identity.json")
 [[ $mode != analysis_plan ]] || fail 'Plan-only snapshot cannot execute; full-depth execution is gated'
-if [[ $mode == preprocessing_pilot || $mode == integrated_pilot ]]; then
+if [[ $mode == analysis_test ]]; then
+    python3 -s "$here/bin/analysis_execution.py" site-check --alpine-dir "$here" --run "$run"
+fi
+if [[ $mode == preprocessing_pilot || $mode == integrated_pilot || $mode == analysis_test ]]; then
     python3 -s "$here/bin/analysis_run.py" qc-image-check --alpine-dir "$here" --run "$run"
 fi
 module purge
@@ -91,12 +102,16 @@ esac
 # Independently check sealed identity, snapshot manifest and generate bind plan.
 python3 -s "$here/bin/analysis_run.py" ready --alpine-dir "$here" --run "$run" > "$run/ready-status.json"
 source "$run/binds.env"
-profile=alpine_pilot; params_file=smoke.yaml
+profile=alpine_pilot; params_file=smoke.yaml; analysis_config="$here/conf/pilot.config"
 if [[ $mode == functional_pilot || $mode == integrated_pilot ]]; then
     profile=alpine_functional_pilot; params_file=functional-pilot.yaml
 fi
+if [[ $mode == analysis_test ]]; then
+    profile=alpine_analysis; params_file=functional-pilot.yaml
+    analysis_config="$run/resources-analysis.config"
+fi
 # Resolve the actual analysis configuration before any profiling is permitted.
-"$NEXTFLOW_BIN" -C "$here/conf/pilot.config" config -profile "$profile" -flat "$repo" > "$run/provenance/nextflow-config.txt"
+"$NEXTFLOW_BIN" -C "$analysis_config" config -profile "$profile" -flat "$repo" > "$run/provenance/nextflow-config.txt"
 python3 -s "$here/bin/analysis_run.py" config-check --alpine-dir "$here" --run "$run"
 phase mount-probe -C "$here/conf/integration-probe.config" run "$here/workflows/probe_pilot_mounts.nf" \
     --bind_plan "$run/provenance/bind-plan.json" --probe_script "$here/bin/verify_pilot_mounts.py" \
@@ -108,6 +123,29 @@ if a['status']!='passed' or not a['work_writable']: raise SystemExit('Mount prob
 PY
 if [[ $mode == integration_only ]]; then
     echo 'LAUNCHER_INTEGRATION_PASSED (no biological profiling; ready reference; read-only mount probe passed)'
+    exit 0
+fi
+if [[ $mode == analysis_test ]]; then
+    # 009C-2 controlled public/synthetic execution, not production. No cohort
+    # tables are certified. Pending-only upstream merges stay in staging.
+    execution() { python3 -s "$here/bin/analysis_execution.py" "$1" --alpine-dir "$here" --run "$run"; }
+    "$NEXTFLOW_BIN" -C "$run/resources-preprocessing.config" config -flat "$repo" > "$run/provenance/preprocessing-config.txt"
+    python3 -s "$here/bin/analysis_run.py" qc-config-check --alpine-dir "$here" --run "$run"
+    pending=$(execution prepare)
+    [[ $pending =~ ^[0-9]+$ ]] || fail 'Invalid pending sample count'
+    if [[ $pending != 0 ]]; then
+        execution check
+        mkdir "$run/profiling-inputs"
+        phase preprocessing -C "$run/resources-preprocessing.config" run "$here/workflows/preprocessing.nf" \
+            --sheet "$run/pending-samplesheet.csv" --script_dir "$here/bin" --profile "$run/preprocessing-pilot.json" \
+            --outdir "$run/results" --handoff_root "$run/profiling-inputs" --sample_only true
+        execution handoff
+        phase analysis -C "$analysis_config" run "$repo/main.nf" -profile "$profile" \
+            -params-file "$run/$params_file" --samplesheet "$run/profiling-samplesheet.csv" --outdir "$run/pending-profiling-results"
+        execution certify
+    fi
+    execution finish
+    echo 'ANALYSIS_EXECUTION_TEST_SAMPLES_PASSED (sample certificates only; cohort aggregation and production remain gated)'
     exit 0
 fi
 [[ $mode == profiling_only || $mode == functional_pilot || $mode == preprocessing_pilot || $mode == integrated_pilot ]] || fail 'Unexpected run mode'

@@ -3,7 +3,7 @@
 
 Compute-node library, not a launcher or a means of executing a plan-only run.
 Existing live site/image/reference and mount preflights remain mandatory in the
-future controller. No raw writes, cleanup, reflinks, or automatic recovery.
+controller. No raw writes, cleanup, reflinks, or automatic recovery.
 """
 from contextlib import ExitStack, contextmanager
 import csv
@@ -21,9 +21,8 @@ import sample_reuse as sr
 
 LOCK = 'controller.lock'
 RECEIPT = 'reuse-import.json'
-# Only currently recognized executable integrated snapshots. Future execution
-# modes must be explicitly enabled with their snapshot/validation contracts.
-MODES = ('integrated_pilot',)
+# Only recognized executable integrated snapshots, never plan-only snapshots.
+MODES = ('integrated_pilot', 'analysis_test')
 require = si.require
 
 
@@ -239,7 +238,7 @@ def import_plan(plan, inputs, snapshot, here, reads_root, *, target_lock_fd=None
 
     A trusted compute-node caller must first validate live site, mounts, images
     and reference state. Only executable integrated snapshots are accepted;
-    this increment is not wired to the existing public-data pilot controller.
+    009C-2 wires this into the explicit analysis-test controller.
     A failure leaves partial pipeline-owned files for explicit recovery. No
     source or destination data are removed; do not retry over partial outputs.
     """

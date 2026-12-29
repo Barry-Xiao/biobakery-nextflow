@@ -132,3 +132,7 @@ No real reads or Slurm/Nextflow/Apptainer jobs were run.
   Only enable five-sample full-depth research benchmark after controlled
   execution and recovery/cleanup checks pass; full 86-sample cohort follows
   benchmark and resource tuning.
+
+009C-2 extends the managed executable snapshot modes with `analysis_test` and
+wires discovery/import into the explicit non-sensitive execution-test
+controller. See `009C-2-analysis-execution.md`; production remains gated.

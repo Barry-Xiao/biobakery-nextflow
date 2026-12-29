@@ -23,15 +23,17 @@ SETTINGS = ('DB_ROOT','DB_VERSION','RUN_ROOT','PROFILE_SIF','SLURM_ACCOUNT',
 FILES = ('samplesheet.csv','reference-lock.yaml','settings.env','input-paths.json','initial-status.json')
 
 
-PROFILES = {'integration_only':'smoke.yaml','profiling_only':'smoke.yaml','functional_pilot':'functional-pilot.yaml','preprocessing_pilot':'preprocessing-pilot.json','integrated_pilot':'functional-pilot.yaml','analysis_plan':'functional-pilot.yaml'}
+PROFILES = {'integration_only':'smoke.yaml','profiling_only':'smoke.yaml','functional_pilot':'functional-pilot.yaml','preprocessing_pilot':'preprocessing-pilot.json','integrated_pilot':'functional-pilot.yaml','analysis_plan':'functional-pilot.yaml','analysis_test':'functional-pilot.yaml'}
+FULL_DEPTH = ('analysis_plan', 'analysis_test')
+EXECUTION_OPTIONS = 'execution-options.json'
 
 def profiles(mode):
-    return (PROFILES[mode], 'preprocessing-pilot.json') if mode in ('integrated_pilot','analysis_plan') else (PROFILES[mode],)
+    return (PROFILES[mode], 'preprocessing-pilot.json') if mode in ('integrated_pilot', *FULL_DEPTH) else (PROFILES[mode],)
 
 def snapshot_files(mode):
-    if mode == 'analysis_plan':
+    if mode in FULL_DEPTH:
         import analysis_resources as resources
-        return (*FILES, *profiles(mode), *resources.SNAPSHOTS)
+        return (*FILES, *profiles(mode), *resources.SNAPSHOTS, *((EXECUTION_OPTIONS,) if mode == 'analysis_test' else ()))
     return (*FILES, *profiles(mode))
 
 
@@ -129,16 +131,26 @@ def resource_data(env, path):
     return data
 
 
-def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integration_only=False,functional_pilot=False,preprocessing_pilot=False,integrated_pilot=False,analysis_plan=False,resource_path=None):
-    need(sum((integration_only,functional_pilot,preprocessing_pilot,integrated_pilot,analysis_plan))<=1,'Conflicting pilot modes')
-    mode='analysis_plan' if analysis_plan else 'integrated_pilot' if integrated_pilot else 'preprocessing_pilot' if preprocessing_pilot else 'functional_pilot' if functional_pilot else 'integration_only' if integration_only else 'profiling_only'
-    parent,reads,raw=validate_paths(env,here,sheet,outdir,reads_root,analysis_plan)
-    need(bool(resource_path)==analysis_plan, 'Resource file is required for analysis plan only')
-    data=resource_data(env,resource_path) if analysis_plan else None
+def execution_options(mode, sources=None, no_reuse=False):
+    need(not (sources and no_reuse), 'Choose --reuse-from or --no-reuse, not both')
+    need(mode == 'analysis_test' or not (sources or no_reuse), 'Reuse options require --execution-test')
+    return {'source_runs': [] if no_reuse else [str(lp.safe_path(p, 'Previous run')) for p in sources] if sources else None}
+
+
+def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integration_only=False,functional_pilot=False,preprocessing_pilot=False,integrated_pilot=False,analysis_plan=False,resource_path=None,analysis_test=False,reuse_from=None,no_reuse=False):
+    need(sum((integration_only,functional_pilot,preprocessing_pilot,integrated_pilot,analysis_plan,analysis_test))<=1,'Conflicting pilot modes')
+    mode='analysis_test' if analysis_test else 'analysis_plan' if analysis_plan else 'integrated_pilot' if integrated_pilot else 'preprocessing_pilot' if preprocessing_pilot else 'functional_pilot' if functional_pilot else 'integration_only' if integration_only else 'profiling_only'
+    options=execution_options(mode,reuse_from,no_reuse)
+    full_depth=mode in FULL_DEPTH
+    parent,reads,raw=validate_paths(env,here,sheet,outdir,reads_root,full_depth)
+    for source in options['source_runs'] or []:
+        need(not any(overlap(Path(source),p) for p in raw), 'Previous run overlaps raw inputs')
+    need(bool(resource_path)==full_depth, 'Resource file is required for full-depth analysis modes')
+    data=resource_data(env,resource_path) if full_depth else None
     here=Path(here); repo=here.parent; sheet=Path(sheet)
-    if preprocessing_pilot or integrated_pilot or analysis_plan:
+    if preprocessing_pilot or integrated_pilot or full_depth:
         initial=initial | qc_image(env,here,parent,raw)
-    name=name or ('analysis_plan' if analysis_plan else 'pilot')
+    name=name or (mode if full_depth else 'pilot')
     need(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',name) is not None,'Unsafe --run-name')
     commit=git_commit(repo)
     parent.mkdir(parents=True,exist_ok=True)
@@ -146,12 +158,15 @@ def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integrat
     prov=run/'provenance'; prov.mkdir()
     shutil.copyfile(sheet,run/'samplesheet.csv')
     need(lp.check_sheet.validate(run/'samplesheet.csv')==initial['sample_count'],'Sample sheet changed during submission')
-    need(input_paths(run/'samplesheet.csv',reads_root,analysis_plan)==(reads,raw),'Input paths changed during submission')
+    need(input_paths(run/'samplesheet.csv',reads_root,full_depth)==(reads,raw),'Input paths changed during submission')
     for profile in profiles(mode):
         shutil.copyfile(here/'conf'/profile,run/profile)
-    if analysis_plan:
+    if full_depth:
         import analysis_resources as resources
         resources.snapshot(data,run,here)
+    if analysis_test:
+        db.atomic_json(run/EXECUTION_OPTIONS,options)
+        (run/'controller.lock').touch(exist_ok=False)
     shutil.copyfile(here/'conf/references/v1.yaml',run/'reference-lock.yaml')
     (run/'settings.env').write_text(''.join(f'export {k}={shlex.quote(env.get(k,"v1" if k=="DB_VERSION" else ""))}\n' for k in SETTINGS))
     db.atomic_json(run/'input-paths.json',{'reads':[str(p) for p in reads],'roots':sorted(map(str,raw)),'reads_root':reads_root})
@@ -190,7 +205,7 @@ def ready(run,here,env):
         need(db.hash_file(run/'provenance/database-manifest.json')==new['manifest_sha256'],'Manifest changed')
     db.atomic_json(run/'provenance/reference-status.json',new)
     inputs=db.read_json(run/'input-paths.json')[0]
-    _,reads,roots=validate_paths(env,here,run/'samplesheet.csv',str(run.parent),inputs['reads_root'],identity['mode']=='analysis_plan')
+    _,reads,roots=validate_paths(env,here,run/'samplesheet.csv',str(run.parent),inputs['reads_root'],identity['mode'] in FULL_DEPTH)
     need([str(p) for p in reads]==inputs['reads'] and sorted(map(str,roots))==inputs['roots'],'Input paths changed after submission')
     # Only this run is writable. Explicit readonly mounts override any raw
     # aliases; disable automatic mounts to avoid Nextflow adding rw inputs.
@@ -239,15 +254,20 @@ def check_config(run,env,qc=False,functional=False):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=['validate','create','verify','ready','config-check','qc-image-check','qc-config-check','functional-config-check']); p.add_argument('--alpine-dir',required=True); p.add_argument('--input'); p.add_argument('--outdir'); p.add_argument('--run-name'); p.add_argument('--reads-root'); p.add_argument('--run'); p.add_argument('--integration-only',action='store_true'); p.add_argument('--functional-pilot',action='store_true'); p.add_argument('--preprocessing-pilot',action='store_true'); p.add_argument('--integrated-pilot',action='store_true'); p.add_argument('--analysis-plan',action='store_true'); p.add_argument('--resources'); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=['validate','create','verify','ready','config-check','qc-image-check','qc-config-check','functional-config-check']); p.add_argument('--alpine-dir',required=True); p.add_argument('--input'); p.add_argument('--outdir'); p.add_argument('--run-name'); p.add_argument('--reads-root'); p.add_argument('--run'); p.add_argument('--integration-only',action='store_true'); p.add_argument('--functional-pilot',action='store_true'); p.add_argument('--preprocessing-pilot',action='store_true'); p.add_argument('--integrated-pilot',action='store_true'); p.add_argument('--analysis-plan',action='store_true'); p.add_argument('--resources'); p.add_argument('--analysis-test',action='store_true'); p.add_argument('--reuse-from',action='append'); p.add_argument('--no-reuse',action='store_true'); a=p.parse_args()
     try:
         here=Path(a.alpine_dir)
         if a.action=='validate':
-            parent,_,raw=validate_paths(os.environ,here,Path(a.input),a.outdir,a.reads_root,a.analysis_plan)
-            need(bool(a.resources)==a.analysis_plan,'Resource file is required for analysis plan only')
-            if a.analysis_plan: resource_data(os.environ,a.resources)
-            if a.preprocessing_pilot or a.integrated_pilot or a.analysis_plan: qc_image(os.environ,here,parent,raw)
-        elif a.action=='create': create(os.environ,here,Path(a.input),json.load(sys.stdin),a.outdir,a.run_name,a.reads_root,a.integration_only,a.functional_pilot,a.preprocessing_pilot,a.integrated_pilot,a.analysis_plan,a.resources)
+            full_depth=a.analysis_plan or a.analysis_test
+            need(not (a.analysis_plan and a.analysis_test),'Conflicting analysis modes')
+            options=execution_options('analysis_test' if a.analysis_test else 'other',a.reuse_from,a.no_reuse)
+            parent,_,raw=validate_paths(os.environ,here,Path(a.input),a.outdir,a.reads_root,full_depth)
+            for source in options['source_runs'] or []:
+                need(not any(overlap(Path(source),p) for p in raw),'Previous run overlaps raw inputs')
+            need(bool(a.resources)==full_depth,'Resource file is required for full-depth analysis modes')
+            if full_depth: resource_data(os.environ,a.resources)
+            if a.preprocessing_pilot or a.integrated_pilot or full_depth: qc_image(os.environ,here,parent,raw)
+        elif a.action=='create': create(os.environ,here,Path(a.input),json.load(sys.stdin),a.outdir,a.run_name,a.reads_root,a.integration_only,a.functional_pilot,a.preprocessing_pilot,a.integrated_pilot,a.analysis_plan,a.resources,a.analysis_test,a.reuse_from,a.no_reuse)
         elif a.action=='verify': verify(Path(a.run),here)
         elif a.action=='ready': ready(Path(a.run),here,os.environ)
         elif a.action=='qc-image-check': check_qc_image(Path(a.run),here,os.environ)
