@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "fastp_options": [
+    "--cut_right",
+    "--cut_right_window_size",
+    "4",
+    "--cut_right_mean_quality",
+    "20",
+    "--length_required",
+    "75",
+    "--disable_trim_poly_g",
+    "--qualified_quality_phred",
+    "15",
+    "--unqualified_percent_limit",
+    "40",
+    "--n_base_limit",
+    "5",
+    "--average_qual",
+    "0"
+  ],
+  "paired_adapter_detection": true,
+  "host_alignment": "very-sensitive-local",
+  "strict_pairs": true,
+  "trf_options": [
+    "2",
+    "7",
+    "7",
+    "80",
+    "10",
+    "50",
+    "500",
+    "-h",
+    "-ngs"
+  ],
+  "trf_order": "after_host",
+  "low_clean_reads": 5000000,
+  "low_retention_percent": 50,
+  "high_direct_human_percent_of_raw": 20,
+  "low_mean_clean_length": 90
+}

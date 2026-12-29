@@ -1,5 +1,5 @@
 #!/bin/bash
-# 006C-2: one Slurm controller; never launch production preprocessing yet.
+# One Slurm controller; explicit gated development pilots only.
 set -euo pipefail
 umask 077
 fail() { echo "ERROR: $*" >&2; exit 2; }
@@ -25,6 +25,10 @@ type module >/dev/null 2>&1 || fail 'Environment modules unavailable'
 # Verify the immutable run inputs BEFORE sourcing the saved settings.
 python3 -s "$here/bin/analysis_run.py" verify --alpine-dir "$here" --run "$run"
 source "$run/settings.env"
+mode=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["mode"])' "$run/run-identity.json")
+if [[ $mode == preprocessing_pilot ]]; then
+    python3 -s "$here/bin/analysis_run.py" qc-image-check --alpine-dir "$here" --run "$run"
+fi
 module purge
 module load slurm/alpine
 module load "$NEXTFLOW_MODULE"
@@ -86,7 +90,6 @@ esac
 # Independently check sealed identity, snapshot manifest and generate bind plan.
 python3 -s "$here/bin/analysis_run.py" ready --alpine-dir "$here" --run "$run" > "$run/ready-status.json"
 source "$run/binds.env"
-mode=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["mode"])' "$run/run-identity.json")
 profile=alpine_pilot; params_file=smoke.yaml
 if [[ $mode == functional_pilot ]]; then
     profile=alpine_functional_pilot; params_file=functional-pilot.yaml
@@ -106,8 +109,8 @@ if [[ $mode == integration_only ]]; then
     echo 'LAUNCHER_INTEGRATION_PASSED (no biological profiling; ready reference; read-only mount probe passed)'
     exit 0
 fi
-[[ $mode == profiling_only || $mode == functional_pilot ]] || fail 'Unexpected run mode'
-# Explicit clean-read pilot only, not final scientific workflow.
+[[ $mode == profiling_only || $mode == functional_pilot || $mode == preprocessing_pilot ]] || fail 'Unexpected run mode'
+# Explicit public-data pilot only, not final scientific workflow.
 python3 -s "$here/bin/analysis_run.py" verify --alpine-dir "$here" --run "$run"
 manager status > "$run/pre-analysis-status.json"
 python3 - "$run/pre-analysis-status.json" "$run/provenance/reference-status.json" <<'PY'
@@ -116,6 +119,31 @@ with open(sys.argv[1]) as f: a=json.load(f)
 with open(sys.argv[2]) as f: b=json.load(f)
 if a!=b or a['state']!='ready': raise SystemExit('Reference changed before analysis')
 PY
+if [[ $mode == preprocessing_pilot ]]; then
+    python3 -s "$here/bin/analysis_run.py" qc-image-check --alpine-dir "$here" --run "$run"
+    "$NEXTFLOW_BIN" -C "$here/conf/preprocessing.config" config -flat "$repo" > "$run/provenance/preprocessing-config.txt"
+    python3 -s "$here/bin/analysis_run.py" qc-config-check --alpine-dir "$here" --run "$run"
+    phase preprocessing -C "$here/conf/preprocessing.config" run "$here/workflows/preprocessing.nf" \
+        --sheet "$run/samplesheet.csv" --script_dir "$here/bin" --profile "$run/preprocessing-pilot.json" --outdir "$run/results"
+    python3 - "$run/results/preprocessing/summary/validation.json" <<'PYQC'
+import json,sys
+with open(sys.argv[1]) as f: result=json.load(f)
+if result['status']!='passed': raise SystemExit('Preprocessing validation did not pass')
+from pathlib import Path
+import csv
+root=Path(sys.argv[1]).parents[1]
+with (root/'summary/read_accounting.tsv').open(newline='') as f: rows=list(csv.DictReader(f,delimiter='\t'))
+if [r['sample'] for r in rows]!=result['samples']: raise SystemExit('Published accounting sample order mismatch')
+for s in result['samples']:
+    sample=root/'per_sample'/s
+    with (sample/'read_accounting.json').open() as f: v=json.load(f)
+    if v['sample']!=s or v['status']!='passed': raise SystemExit('Invalid published sample result')
+    for p in v['clean_files'].values():
+        if not (sample/p).is_file() or not (sample/p).stat().st_size: raise SystemExit('Missing published clean FASTQ')
+PYQC
+    echo 'PREPROCESSING_PILOT_COMPLETED (QC and strict screening; no profiling)'
+    exit 0
+fi
 phase analysis -C "$here/conf/pilot.config" run "$repo/main.nf" -profile "$profile" \
     -params-file "$run/$params_file" --samplesheet "$run/samplesheet.csv" --outdir "$run/results"
 if [[ $mode == functional_pilot ]]; then

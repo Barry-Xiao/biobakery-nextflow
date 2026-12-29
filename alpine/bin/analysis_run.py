@@ -19,11 +19,11 @@ import launcher_preflight as lp
 SETTINGS = ('DB_ROOT','DB_VERSION','RUN_ROOT','PROFILE_SIF','SLURM_ACCOUNT',
             'SLURM_PARTITION','SLURM_QOS','SLURM_LONG_QOS','CONTROLLER_TIME',
             'CONTROLLER_CPUS','CONTROLLER_MEM','QUEUE_SIZE','NEXTFLOW_MODULE',
-            'NEXTFLOW_BIN','NXF_VER','BIND_ROOTS')
+            'NEXTFLOW_BIN','NXF_VER','BIND_ROOTS','PREPROCESS_SIF')
 FILES = ('samplesheet.csv','reference-lock.yaml','settings.env','input-paths.json','initial-status.json')
 
 
-PROFILES = {'integration_only':'smoke.yaml','profiling_only':'smoke.yaml','functional_pilot':'functional-pilot.yaml'}
+PROFILES = {'integration_only':'smoke.yaml','profiling_only':'smoke.yaml','functional_pilot':'functional-pilot.yaml','preprocessing_pilot':'preprocessing-pilot.json'}
 
 def need(test, msg):
     lp.require(test,msg)
@@ -94,12 +94,21 @@ def validate_paths(env,here,sheet,outdir=None,reads_root=None):
     return parent,reads,raw
 
 
-def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integration_only=False,functional_pilot=False):
-    need(not (integration_only and functional_pilot),'Conflicting pilot modes')
-    mode='functional_pilot' if functional_pilot else 'integration_only' if integration_only else 'profiling_only'
+def qc_image(env,here,parent,raw):
+    image=lp.safe_path(env.get('PREPROCESS_SIF',''),'PREPROCESS_SIF')
+    need(not overlap(image,Path(env['PROFILE_SIF'])),'Use a separate QC image, not the profiling SIF')
+    need(not any(overlap(image,p) for p in [*raw,parent,Path(env['RUN_ROOT']),Path(env['DB_ROOT']),Path(here).parent]),'QC image overlaps protected run/input/reference path')
+    return {'preprocess_sif':str(image),'preprocess_sif_sha256':lp.image_identity(image)}
+
+
+def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integration_only=False,functional_pilot=False,preprocessing_pilot=False):
+    need(sum((integration_only,functional_pilot,preprocessing_pilot))<=1,'Conflicting pilot modes')
+    mode='preprocessing_pilot' if preprocessing_pilot else 'functional_pilot' if functional_pilot else 'integration_only' if integration_only else 'profiling_only'
     profile=PROFILES[mode]
     parent,reads,raw=validate_paths(env,here,sheet,outdir,reads_root)
     here=Path(here); repo=here.parent; sheet=Path(sheet)
+    if preprocessing_pilot:
+        initial=initial | qc_image(env,here,parent,raw)
     name=name or 'pilot'
     need(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',name) is not None,'Unsafe --run-name')
     commit=git_commit(repo)
@@ -173,10 +182,17 @@ def ready(run,here,env):
     print(json.dumps(status,sort_keys=True,indent=2))
 
 
-def check_config(run,env):
+def check_qc_image(run,here,env):
+    initial=db.read_json(run/'initial-status.json')[0]
+    paths=db.read_json(run/'input-paths.json')[0]
+    current=qc_image(env,here,run.parent,{Path(p) for p in paths['roots']})
+    need(all(initial.get(k)==v for k,v in current.items()),'QC image changed after submission')
+
+
+def check_config(run,env,qc=False):
     """Fail closed if effective Nextflow settings do not match the bind plan."""
-    text=(run/'provenance/nextflow-config.txt').read_text()
-    expected={'process.executor':'slurm','process.container':env['PROFILE_SIF'],
+    text=(run/'provenance'/('preprocessing-config.txt' if qc else 'nextflow-config.txt')).read_text()
+    expected={'process.executor':'slurm','process.container':env['PREPROCESS_SIF' if qc else 'PROFILE_SIF'],
               'apptainer.enabled':'true','apptainer.autoMounts':'false',
               'apptainer.runOptions':env['BB_RUN_OPTIONS'],
               'params.metaphlan_db':env['METAPHLAN_DB'],
@@ -190,14 +206,17 @@ def check_config(run,env):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=['validate','create','verify','ready','config-check']); p.add_argument('--alpine-dir',required=True); p.add_argument('--input'); p.add_argument('--outdir'); p.add_argument('--run-name'); p.add_argument('--reads-root'); p.add_argument('--run'); p.add_argument('--integration-only',action='store_true'); p.add_argument('--functional-pilot',action='store_true'); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=['validate','create','verify','ready','config-check','qc-image-check','qc-config-check']); p.add_argument('--alpine-dir',required=True); p.add_argument('--input'); p.add_argument('--outdir'); p.add_argument('--run-name'); p.add_argument('--reads-root'); p.add_argument('--run'); p.add_argument('--integration-only',action='store_true'); p.add_argument('--functional-pilot',action='store_true'); p.add_argument('--preprocessing-pilot',action='store_true'); a=p.parse_args()
     try:
         here=Path(a.alpine_dir)
-        if a.action=='validate': validate_paths(os.environ,here,Path(a.input),a.outdir,a.reads_root)
-        elif a.action=='create': create(os.environ,here,Path(a.input),json.load(sys.stdin),a.outdir,a.run_name,a.reads_root,a.integration_only,a.functional_pilot)
+        if a.action=='validate':
+            parent,_,raw=validate_paths(os.environ,here,Path(a.input),a.outdir,a.reads_root)
+            if a.preprocessing_pilot: qc_image(os.environ,here,parent,raw)
+        elif a.action=='create': create(os.environ,here,Path(a.input),json.load(sys.stdin),a.outdir,a.run_name,a.reads_root,a.integration_only,a.functional_pilot,a.preprocessing_pilot)
         elif a.action=='verify': verify(Path(a.run),here)
         elif a.action=='ready': ready(Path(a.run),here,os.environ)
-        else: check_config(Path(a.run),os.environ)
+        elif a.action=='qc-image-check': check_qc_image(Path(a.run),here,os.environ)
+        else: check_config(Path(a.run),os.environ,a.action=='qc-config-check')
     except (lp.PreflightError,db.DatabaseError,OSError,ValueError,KeyError,TypeError,subprocess.CalledProcessError) as e:
         print(f'ERROR: {e}',file=sys.stderr); return 2
     return 0
