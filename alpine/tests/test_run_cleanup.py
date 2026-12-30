@@ -97,7 +97,8 @@ def test_partial_cleanup_no_retry(managed_fixture,monkeypatch):
     with pytest.raises(ValueError,match='already started'): plan(run)
 
 
-def test_staged_and_handoff_ownership(managed_fixture,monkeypatch):
+@pytest.mark.parametrize("with_reports", [False, True])
+def test_staged_and_handoff_ownership(managed_fixture,monkeypatch,with_reports):
     # Use a genuinely certified processed sample and reconstruct the synthetic
     # handoff/publication trees removed by the cohort fixture. The fixture's
     # fake pending merge has no matching task output: reject it.
@@ -119,11 +120,62 @@ def test_staged_and_handoff_ownership(managed_fixture,monkeypatch):
     with pytest.raises(ValueError,match='Unrecognized pending publication'): plan(run)
     # Only remove the synthetic unmatched file from the fixture.
     (run/ex.STAGED/'pending_only_merge.tsv').unlink()
+    retained = {}
+    if with_reports:
+        stage=run/ex.STAGED
+        reports = {
+            'input_check/mgx_failed_samples.txt':'',
+            'input_check/mgx_input_check.tsv':'sample\tfile\tstatus\treads\tproblem\n'+sample+'\t'+sample+'.profiling.fastq.gz\tPASS\t2\t\n',
+            'pipeline_info/software_versions.tsv':'tool\tversion\tsteps\nhumann\t3.9\thumann\nmetaphlan\t4.1.1 (11 Mar 2024)\tmetaphlan\n',
+            'pipeline_info/pipeline_log.txt':'synthetic pipeline log\n',
+        }
+        for rel,text in reports.items():
+            dest=stage/rel; dest.parent.mkdir(exist_ok=True); dest.write_text(text)
+            retained[str(dest.relative_to(run))]=sc.file_record(dest)
+        task=next((run/'analysis/work').glob('*/*'))
+        (task/'pipeline_log.txt').write_text(reports['pipeline_info/pipeline_log.txt'])
+        # A direct file publication with a valid source is preserved too.
+        (task/'direct.tsv').write_text('verified publication\n')
+        (stage/'direct.tsv').write_text('verified publication\n')
+        retained[f'{ex.STAGED}/direct.tsv']=sc.file_record(stage/'direct.tsv')
+        unknown=stage/'input_check/unknown.tsv'; unknown.write_text('unknown')
+        with pytest.raises(ValueError,match='Unrecognized pending workflow report'): plan(run)
+        unknown.unlink()
+        failed=stage/'input_check/mgx_failed_samples.txt'; failed.write_text(sample+'\n')
+        with pytest.raises(ValueError,match='Nonempty failed-sample'): plan(run)
+        failed.write_text('')
+        report=stage/'pipeline_info/pipeline_log.txt'; report.write_text('different bytes')
+        with pytest.raises(ValueError,match='Unrecognized pending publication|differs from task output'): plan(run)
+        report.write_text(reports['pipeline_info/pipeline_log.txt'])
+        # Even the explicitly retained report paths may not be symlinks.
+        versions=stage/'pipeline_info/software_versions.tsv'; versions.unlink()
+        versions.symlink_to(next(c.raw.glob('*.fq.gz')))
+        with pytest.raises(ValueError,match='Linked pending publication'): plan(run)
+        versions.unlink(); versions.write_text(reports['pipeline_info/software_versions.tsv'])
     p=plan(run)
-    assert {'profiling-inputs',ex.STAGED}<={x['path'] for x in p['roots']}
+    roots={x['path'] for x in p['roots']}
+    assert 'profiling-inputs' in roots
+    if with_reports:
+        assert ex.STAGED not in roots
+        assert {f'{ex.STAGED}/metaphlan',f'{ex.STAGED}/humann'} <= roots
+        assert p['retained_publications']==retained
+        report=run/ex.STAGED/'pipeline_info/software_versions.tsv'
+        original=report.read_bytes(); report.write_bytes(original+b'changed')
+        with pytest.raises(ValueError,match='plan changed'): rc.apply(run,p['plan_sha256'],jobs_stopped=True)
+        assert not (run/rc.START).exists()
+        report.write_bytes(original); p=plan(run)
+    else:
+        assert ex.STAGED in roots
     before=inventory(c.raw); permanent=inventory(run/'results')
-    rc.apply(run,p['plan_sha256'],jobs_stopped=True)
-    assert not (run/ex.STAGED).exists() and not (run/'profiling-inputs').exists()
+    receipt=rc.apply(run,p['plan_sha256'],jobs_stopped=True)
+    assert not (run/'profiling-inputs').exists()
+    if with_reports:
+        assert not (run/ex.STAGED/'metaphlan').exists() and not (run/ex.STAGED/'humann').exists()
+        assert receipt['retained_publications']==retained
+        assert {str(f.relative_to(run)):sc.file_record(f) for f in (run/ex.STAGED).rglob('*') if f.is_file()}==retained
+    else:
+        assert not (run/ex.STAGED).exists()
+    assert ca.verify_final(run)['status']=='complete'
     assert inventory(c.raw)==before and inventory(run/'results')==permanent
 
 

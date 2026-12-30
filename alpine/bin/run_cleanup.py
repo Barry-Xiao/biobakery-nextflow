@@ -30,6 +30,12 @@ require = si.require
 START = 'cleanup-started.json'
 DONE = 'cleanup-complete.json'
 FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+# Controller-side Nextflow reports, not publishDir copies of task files.
+WORKFLOW_REPORTS = {f'{ex.STAGED}/{name}' for name in (
+    'input_check/mgx_failed_samples.txt', 'input_check/mgx_input_check.tsv',
+    'pipeline_info/software_versions.tsv')}
+REPORT_DIRS = {f'{ex.STAGED}/input_check', f'{ex.STAGED}/pipeline_info'}
+RETAINED_REPORTS = WORKFLOW_REPORTS | {f'{ex.STAGED}/pipeline_info/pipeline_log.txt'}
 
 
 def signature(s):
@@ -126,10 +132,11 @@ def regular_entries(records):
 
 
 def assert_staged(run, records, task_records):
-    """Every pending publication must match a regular analysis task output.
+    """Validate publications and identify exact workflow reports to retain.
 
-    No basename-only ownership: require matching bytes, no links or hardlinks.
-    Unexpected publications block cleanup rather than guessing their origin.
+    Only three controller-generated paths are exempt from task matching, and
+    none of those paths is ever selected for deletion. Unknown paths, links
+    and unexpected empty directories still block cleanup.
     """
     candidates = defaultdict(list)
     for p,v in regular_entries(task_records).items():
@@ -141,11 +148,42 @@ def assert_staged(run, records, task_records):
     needed = {str(parent) for path in files for parent in Path(path).parents if str(parent) != '.'}
     require(set(records)==set(files)|needed, 'Unrecognized empty pending publication directory')
     for p,v in files.items():
+        if any(parent in Path(p).parents for parent in map(Path, REPORT_DIRS)):
+            require(p in RETAINED_REPORTS, f'Unrecognized pending workflow report: {p}')
+        if p in WORKFLOW_REPORTS:
+            continue
         sources = candidates.get((Path(p).name,v['stat'][5]),[])
         require(sources, f'Unrecognized pending publication: {p}')
         digest = db.hash_file(sc.path_in(run,p))
         require(any(db.hash_file(sc.path_in(run,q))==digest for q in sources),
                 f'Pending publication differs from task output: {p}')
+    failed = f'{ex.STAGED}/input_check/mgx_failed_samples.txt'
+    if failed in files:
+        require(files[failed]['stat'][5]==0, 'Nonempty failed-sample report in completed run')
+    return {p for p in files if p in RETAINED_REPORTS}
+
+
+def split_staged(run, records, report_paths):
+    """Keep reports in place; delete only whole disjoint verified subtrees.
+
+    Direct regular-file publications, if any, are also retained when splitting
+    to avoid introducing a new file-root deletion mechanism.
+    """
+    if not report_paths:
+        return {ex.STAGED:records}, {}
+    selected = {}; retained = {}
+    for path, entry in records.items():
+        p = Path(path)
+        if p.parent != Path(ex.STAGED):
+            continue
+        if path in REPORT_DIRS or entry['kind']=='file':
+            for q in regular_entries(records):
+                if q==path or p in Path(q).parents:
+                    retained[q] = sc.file_record(sc.path_in(run,q))
+        else:
+            selected[path] = {q:v for q,v in records.items() if q==path or p in Path(q).parents}
+    require(report_paths <= set(retained), 'Workflow report would not be retained')
+    return selected, retained
 
 
 def assert_handoff(run, records, manifest):
@@ -179,7 +217,7 @@ def prepare(run):
     require(run.parent in (root,root/'analysis'), 'Run is outside managed cleanup scope')
     mounts = rr.mount_points(); base = run.resolve()
     require(run.stat().st_uid==os.geteuid(), 'Run is not owned by current user')
-    selected = {}; tasks = {}; retained = []
+    selected = {}; tasks = {}; retained = []; retained_publications = {}
     groups = {g['path']:g for g in audit['groups']}
     # Block the whole operation on unsafe/incomplete work or unexpected staging.
     require(all(g['classification']=='review_candidate_only' for g in groups.values()),
@@ -215,11 +253,14 @@ def prepare(run):
         require(manifest['processed'], f'Unexpected temporary data in all-reused run: {rel}')
         imp.protect([run/rel],protected)
         records = scan(run,rel,mounts)
-        if rel=='profiling-inputs': assert_handoff(run,records,manifest)
+        if rel=='profiling-inputs':
+            assert_handoff(run,records,manifest)
+            selected[rel]=records
         else:
             analysis = {p:v for k,entries in selected.items() if k.startswith('analysis/work/') for p,v in entries.items()}
-            assert_staged(run,records,analysis)
-        selected[rel]=records
+            report_paths = assert_staged(run,records,analysis)
+            staged, retained_publications = split_staged(run,records,report_paths)
+            selected.update(staged)
     require(selected, 'No verified temporary roots to remove')
     # The roots must be disjoint, with all certificates outside their scope.
     require(not any(a!=b and Path(a) in Path(b).parents for a in selected for b in selected), 'Overlapping cleanup roots')
@@ -231,6 +272,8 @@ def prepare(run):
             'controller_exit_sha256':db.hash_file(run/'controller.exit'),
             'mounts':sorted(str(p) for p in mounts if p==base or base in p.parents),
             'retained_untraced_entries':sorted(retained), 'roots':[]}
+    if retained_publications:
+        body['retained_publications'] = retained_publications
     for rel, records in sorted(selected.items()):
         files = list(regular_entries(records).values())
         body['roots'].append({'path':rel,'inventory_sha256':si.digest(records),
@@ -300,6 +343,8 @@ def apply(run, expected, *, jobs_stopped=False):
         order=sorted(records,key=lambda p:('/work/' in p,p))
         for path in order:
             erase(run,path,records[path],plan['run_inode'])
+        for path,record in plan.get('retained_publications',{}).items():
+            require(sc.file_record(sc.path_in(run,path))==record, f'Retained publication changed: {path}')
         final=ca.verify_final(run)
         require(db.hash_file(run/ca.FINAL/ca.MANIFEST)==plan['cohort_manifest_sha256'], 'Final cohort certificate changed')
         rr.snapshot(run)
@@ -309,6 +354,8 @@ def apply(run, expected, *, jobs_stopped=False):
                 'cohort_manifest_sha256':plan['cohort_manifest_sha256'],
                 'removed_logical_bytes':sum(x['logical_bytes'] for x in plan['roots']),
                 'removed_allocated_bytes_estimate':sum(x['allocated_bytes_estimate'] for x in plan['roots'])}
+        if plan.get('retained_publications'):
+            result['retained_publications'] = plan['retained_publications']
         ex.exclusive_json(run,DONE,result)
         return result
 
