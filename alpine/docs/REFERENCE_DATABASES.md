@@ -152,7 +152,7 @@ authentication. A matching MD5 is a corruption/version check, not a signature.
 Keep the existing `alpine/site.env`. Set `DB_ROOT` and `DB_VERSION=v1` there,
 using the verified @-free alias, and ensure `RUN_ROOT` is also an @-free
 absolute path outside the repository and database release. If site.env has not
-yet been created, copy `alpine/conf/site.env.example` to it and edit the relevant
+yet been created, copy `alpine/conf/legacy-site.env.example` to it and edit the relevant
 settings. No legacy per-tool database locations are needed for this audit.
 Use the same logical alias when entering the repository; do not canonicalize
 with `readlink -f`. The launch script reads the site settings and submits a
@@ -252,7 +252,7 @@ checkout or a transient Nextflow work directory. Check quota before preparation;
 Alpine scratch is subject to purging, and references must later be archived.
 No reference files need to be downloaded to the user's personal computer.
 
-The four old individual database paths in `site.env.example` are ignored by
+The four old individual database paths in `legacy-site.env.example` are ignored by
 006C-1 preflight and remain in the example only for the legacy smoke controller
 until 006C-2 replaces its path handling. `DB_ROOT` and `DB_VERSION` are consumed
 by the reference launchers and 006C-1 preflight. Do not change a sealed release

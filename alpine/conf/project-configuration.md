@@ -1,0 +1,84 @@
+# Project configuration (schema 1)
+
+This guide accompanies the copied defaults. 010A-1a creates the scaffold only;
+project-mode runtime validation and release checks are subsequent work. Do not
+interpret a template value as evidence of a validated installation.
+
+## Site settings
+
+See the comments beside each setting in `site.env`. Replace every CHANGE_ME
+placeholder before use. Keep paths logical and @-free; no environment-variable
+expansion or shell commands are needed. `RUN_ROOT` will be derived from the
+project. The legacy `QUEUE_SIZE`, `BIND_ROOTS` and per-tool database placeholders
+are deliberately absent; they are not independent project settings. The
+repository's legacy template is separate. Project-mode integration must handle
+any remaining internal consumers before project execution is enabled.
+
+## resources.json
+
+JSON does not permit comments. All entries are required; no unknown keys or
+extra science settings. `schema_version` must be integer 1. Each of the
+`preprocessing`, `analysis`, `functional_tables` phases contains a `queue_size`,
+`submit_rate_per_minute` and a `processes` map, with the exact process names in
+the shipped template. Current validator constraints:
+
+| Field | Meaning | Allowed values |
+|---|---|---|
+| queue_size | Outstanding child-job queue ceiling per phase | Integer 1-199 |
+| submit_rate_per_minute | Submission throttle per phase | Integer 1-60 |
+| cpus | CPUs requested per task | Integer 1-32 |
+| memory_gib | Memory requested per task, GiB | Integer 1-250 |
+| time_minutes | Walltime limit in minutes | Integer 1-10080 |
+| max_forks | Maximum concurrent instances of this process | Integer 1 to queue_size for PREPROCESS_SAMPLE, check_reads, metaphlan, humann; exactly 1 for all other processes |
+
+The copied JSON contains the defaults. For initial runs leave task allocations
+unchanged unless account limits require otherwise. Walltimes over 1440 minutes
+use the configured long QoS. Queue limits are pipeline policy, not a guarantee
+of live scheduler capacity; account-wide limits include other jobs and the
+controller. Database acquisition/construction have independent resources.
+CPU/memory/time/concurrency changes are operational, not scientific identity.
+
+## preprocessing.json
+
+This file is the executable preprocessing profile, not the scientific design
+record. The validated engine currently requires exact equality to its supported
+profile. The options below describe the defaults, not additional supported
+alternatives. Keep the entire profile unchanged until new settings are
+explicitly implemented and validated.
+
+| Setting | Default meaning |
+|---|---|
+| schema_version | 1 |
+| fastp_options | Right-tail quality trimming (4-base window, mean Q20), minimum 75 bases, disable poly-G trimming, qualified-base Q15, at most 40% unqualified bases, at most 5 N bases, mean quality cutoff 0 (disabled) |
+| paired_adapter_detection | true; enable adapter detection for paired data |
+| host_alignment | very-sensitive-local; Bowtie2 host alignment preset |
+| strict_pairs | true; preserve synchronized paired reads |
+| trf_options | Validated TRF parameter vector; retain exactly as supplied |
+| trf_order | after_host |
+| low_clean_reads | 5000000; QC warning threshold, reads |
+| low_retention_percent | 50; QC warning threshold, percent |
+| high_direct_human_percent_of_raw | 20; QC warning threshold, percent |
+| low_mean_clean_length | 90; QC warning threshold, bases |
+
+## profiling.yaml
+
+The copied executable profile retains the original upstream parameter keys,
+including historical version labels (`metaphlan_v3`, `humann_v37`); these do
+not select the actual installed software versions. Preserve the pinned profile
+and reference index. Do not add arbitrary CLI switches or change thresholds
+until supported by validated configuration integration. The YAML itself documents
+reference choices and the tool options, including identity/coverage percentages,
+relative abundance output, MetaCyc pathways and UniRef90 search. QC runs in the
+separate preprocessing phase; the profiling workflow must not repeat it.
+HUMAnN 3.9 nucleotide subject-coverage order dependence remains documented;
+functional results are preliminary. `scientific-target.yaml` in the repository
+is a design record, not an executable project configuration.
+
+## Immutable release inputs and run provenance
+
+The reference lock `alpine/conf/references/v1.yaml` stays in the repository.
+Do not edit or copy it into the project as a user setting. Existing installed
+reference manifests and SIF checksums belong to their installations. Future
+release-specific build definitions and validation records will be versioned
+independently. Project configuration snapshots and verified biological identities
+must be captured per run when the runtime integration is delivered.

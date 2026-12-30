@@ -57,7 +57,7 @@ if [[ $preflight == 1 && ( $integration == 1 || $functional == 1 || ${#run_args[
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -L)
 [[ $here =~ ^/[A-Za-z0-9_./-]+$ ]] || fail 'Invoke the launcher through a verified absolute @-free Alpine alias'
 [[ $sheet = /* ]] || sheet="$(pwd -L)/$sheet"
-[[ -f $here/site.env ]] || fail "Copy $here/conf/site.env.example to $here/site.env and configure it; automatic setup is not implemented"
+[[ -f $here/site.env ]] || fail "Copy $here/conf/legacy-site.env.example to $here/site.env and configure it; automatic setup is not implemented"
 # site.env is trusted local shell configuration, not arbitrary user input.
 set -a; source "$here/site.env" >&2; set +a
 export DB_VERSION=${DB_VERSION:-v1}
