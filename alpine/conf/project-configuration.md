@@ -30,7 +30,9 @@ requires the database path to protect it. Analysis needs raw, database,
 container, scheduler, resource and scientific settings, but does not require
 READ_TYPE for an existing sample sheet. Project analysis validates a native
 CSV in samplesheets/, creates a run snapshot and uses the existing controller.
-Standalone preparation commands and release-aware verification follow. Missing
+The public CLI exposes these operation scopes; see project README and
+`alpine/docs/010A-2-cli.md`. Standalone preparation commands and release-aware
+verification follow. Missing
 databases are permitted with `auto`; `reuse-only` refuses preparation both at
 submission and after queue waiting. A ready
 release can be used read-only. Unknown or corrupt releases are refused by the

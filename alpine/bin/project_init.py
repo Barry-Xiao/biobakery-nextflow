@@ -89,7 +89,7 @@ def main():
         return 2
     print(f'Project initialized: {root}')
     print('Edit config/site.env and consult config/CONFIGURATION.md.')
-    print('Project execution is not enabled by this initializer alone.')
+    print('Use biobakery-alpine --help for project commands.')
     return 0
 
 

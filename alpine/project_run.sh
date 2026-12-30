@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Internal project-mode launcher. Public CLI will dispatch here in 010A-2.
+# Internal project-mode launcher. Public CLI dispatches here.
 set -euo pipefail
 umask 077
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }

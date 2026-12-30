@@ -195,9 +195,9 @@ class ProjectConfig:
     def samplesheets(self):
         return self.root / 'samplesheets'
 
-    def reference_status(self):
+    def reference_status(self, full=False):
         require(self.db_root is not None, 'Operation has no validated database configuration')
-        return self._manager().status()
+        return self._manager().status(full=full)
 
     def _manager(self):
         return db.Manager(self.db_root, self.settings['DB_VERSION'],
@@ -217,14 +217,8 @@ class ProjectConfig:
         return {str(image): lp.image_identity(image) for image in self.images}
 
 
-def load_project(project, operation, alpine=pi.ALPINE):
-    """Load explicit project. No writes, external commands or legacy fallback.
-
-    Only relevant settings are required for each operation. Syntax and known
-    keys are always checked. Database/installation status is a separate read-only
-    call; no preparation authorization survives a future state change.
-    """
-    require(operation in OPERATIONS, f'Unsupported project operation: {operation}')
+def project_structure(project, alpine=pi.ALPINE, *, write_samples=False, write_runs=False):
+    """Validate project ownership without reading mutable user configuration."""
     root = pi.project_path(project)
     alpine = safe_path(str(alpine), 'Repository alpine directory')
     repo = alpine.parent
@@ -235,8 +229,8 @@ def load_project(project, operation, alpine=pi.ALPINE):
             type(marker['schema_version']) is int and marker['schema_version'] == 1,
             'Unsupported or incomplete project marker')
     directory(root / 'config')
-    directory(root / 'samplesheets', writable=operation in ('samples', 'pilot'))
-    directory(root / 'runs', writable=operation in ('analysis', 'db-prepare', 'container-prepare'))
+    directory(root / 'samplesheets', writable=write_samples)
+    directory(root / 'runs', writable=write_runs)
     # Detect aliases of repository or sibling project directories, not only
     # lexical path overlap. Do not canonicalize the effective tool paths.
     children = project_directories(root)[1:]
@@ -244,6 +238,21 @@ def load_project(project, operation, alpine=pi.ALPINE):
         separate(child, repo, 'Project directory')
         for sibling in children[:i]:
             separate(child, sibling, 'Project directory')
+    return root, alpine
+
+
+def load_project(project, operation, alpine=pi.ALPINE):
+    """Load explicit project. No writes, external commands or legacy fallback.
+
+    Only relevant settings are required for each operation. Syntax and known
+    keys are always checked. Database/installation status is a separate read-only
+    call; no preparation authorization survives a future state change.
+    """
+    require(operation in OPERATIONS, f'Unsupported project operation: {operation}')
+    root, alpine = project_structure(project, alpine,
+        write_samples=operation in ('samples', 'pilot'),
+        write_runs=operation in ('analysis', 'db-prepare', 'container-prepare'))
+    repo = alpine.parent
     site = config_bytes(root / 'config/site.env')
     values = parse_site(site)
     raw = reference = None

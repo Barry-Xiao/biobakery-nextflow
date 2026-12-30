@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Add this directory to PATH using its verified Alpine alias; do not symlink.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -L)
+[[ $here =~ ^/[A-Za-z0-9_./-]+$ ]] || { echo 'ERROR: Use an absolute @-free repository alias' >&2; exit 2; }
+export PYTHONNOUSERSITE=1
+unset PYTHONPATH PYTHONHOME
+exec python3 -s "$here/bin/project_cli.py" "$@"

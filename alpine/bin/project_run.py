@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Developer project submission adapter (public CLI follows in 010A-2)."""
+"""Project submission adapter used by the public CLI."""
 import argparse
 import os
 import re

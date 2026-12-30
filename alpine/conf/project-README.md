@@ -17,7 +17,28 @@ Do not put original reads, SIF files or reference database installations in
 this project. Use shared paths accessible from compute nodes. The initializer
 never downloads databases, builds containers or submits jobs.
 
-Project-mode submission is wired to the existing engine in 010A-1c, but
-requires integration validation before research-data use. Do not run the
-legacy launcher against these files or copy this site.env to the repository.
-The public `biobakery-alpine` CLI will be provided separately.
+## Commands
+
+Use the repository's `alpine` directory on your PATH (the verified @-free
+Alpine alias, not a symlink to the command). See `alpine/docs/010A-2-cli.md`
+in the software repository for setup. Run these from the project directory:
+
+```bash
+biobakery-alpine samples
+biobakery-alpine pilot --count 5
+biobakery-alpine db status
+biobakery-alpine container status
+biobakery-alpine check --input benchmark.csv
+biobakery-alpine run --input benchmark.csv --name benchmark
+biobakery-alpine status
+```
+
+`--project PATH` selects a project from elsewhere. `--help` on a command
+lists its options. `run --plan-only` makes a separate planning snapshot
+without submitting jobs; it is optional. Sample selection does not subsample
+FASTQs. A subsequent full-cohort run may reuse compatible certified samples.
+Missing databases are prepared by the analysis controller when DB_POLICY=auto.
+Standalone database/container preparation commands and release-aware container
+verification are pending. Live project-mode biological validation is still
+required before research-data use. Do not copy this site.env into the repository
+or use the legacy launcher to run this project.
