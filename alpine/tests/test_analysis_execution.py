@@ -23,7 +23,7 @@ import sample_import as imp
 BASE = Path(__file__).absolute().parents[1]
 
 
-def new_target(case, names, source_runs=None, completed=('pe',)):
+def new_target(case, names, source_runs=None, completed=('pe',), mode='analysis_test'):
     paths(case, case.run)
     case.snapshot = si.processing_from_snapshot(case.run, case.here)
     for s in completed:
@@ -41,7 +41,7 @@ def new_target(case, names, source_runs=None, completed=('pe',)):
     resources.snapshot(resources.load(BASE/'tests/fixtures/resources.json'), target, case.here)
     db.atomic_json(target/ar.EXECUTION_OPTIONS, {'source_runs':source_runs})
     identity = db.read_json(source/'run-identity.json')[0]
-    identity['mode']='analysis_test'; identity['files']={f:db.hash_file(target/f) for f in ar.snapshot_files('analysis_test')}
+    identity['mode']=mode; identity['files']={f:db.hash_file(target/f) for f in ar.snapshot_files(mode)}
     db.atomic_json(target/'run-identity.json', identity)
     (target/imp.LOCK).touch(); (target/'provenance').mkdir()
     return root, source, target
@@ -87,10 +87,11 @@ def fake_phase(case, source, target, sample, phase):
         writer=csv.DictWriter(f,fieldnames=['hash','name','status','exit'],delimiter='\t'); writer.writeheader(); writer.writerows(selected)
 
 
+@pytest.mark.parametrize('mode',ar.EXECUTABLE_ANALYSIS)
 @pytest.mark.parametrize('source_runs,completed,reused,pending',[(None,('pe',),['pe'],['se']),([],('pe',),[],['pe','se']),(None,('pe','se'),['pe','se'],[])])
-def test_execution_partition_and_certification(case,monkeypatch,source_runs,completed,reused,pending):
-    root, source, target = new_target(case, ['pe','se'],source_runs,completed)
-    assert ex.startup(target,case.here)['mode']=='analysis_test'
+def test_execution_partition_and_certification(case,monkeypatch,source_runs,completed,reused,pending,mode):
+    root, source, target = new_target(case, ['pe','se'],source_runs,completed,mode)
+    assert ex.startup(target,case.here)['mode']==mode
     ready_fixture(source,target,monkeypatch); env={'RUN_ROOT':str(root)}
     before_raw, before_source=inventory(case.raw),inventory(source)
     with (target/imp.LOCK).open('rb+') as lock:
@@ -134,7 +135,7 @@ def test_startup_refuses_plan_snapshot(case):
     root,source,target=new_target(case,['pe'])
     identity=sc.json_file(target,'run-identity.json'); identity['mode']='analysis_plan'
     identity['files'].pop(ar.EXECUTION_OPTIONS); db.atomic_json(target/'run-identity.json',identity)
-    with pytest.raises(ValueError,match='Only explicit'): ex.startup(target,case.here)
+    with pytest.raises(ValueError,match='Only executable analysis'): ex.startup(target,case.here)
 
 
 def test_pending_sheet_tamper_and_changed_raw_stop(case,monkeypatch):
@@ -154,17 +155,18 @@ def test_pending_sheet_tamper_and_changed_raw_stop(case,monkeypatch):
 
 def test_invalid_flags_before_host_tools():
     command=['bash',str(BASE/'run.sh'),'--input','fake.csv','--analysis','--resources','fake.json']
-    for args in ([],['--plan-only','--execution-test'],['--plan-only','--no-reuse'],['--execution-test','--no-reuse','--reuse-from','/fake']):
+    for args in (['--no-reuse','--reuse-from','/fake'],['--plan-only','--execution-test'],['--plan-only','--no-reuse'],['--execution-test','--no-reuse','--reuse-from','/fake']):
         result=subprocess.run(command+args,text=True,capture_output=True)
         assert result.returncode==2 and 'site.env' not in result.stderr
 
 
-def test_reuse_options_snapshot_rules():
-    assert ar.execution_options('analysis_test')=={'source_runs':None}
-    assert ar.execution_options('analysis_test',no_reuse=True)=={'source_runs':[]}
-    assert ar.execution_options('analysis_test',['/one','/two'])=={'source_runs':['/one','/two']}
+@pytest.mark.parametrize('mode',ar.EXECUTABLE_ANALYSIS)
+def test_reuse_options_snapshot_rules(mode):
+    assert ar.execution_options(mode)=={'source_runs':None}
+    assert ar.execution_options(mode,no_reuse=True)=={'source_runs':[]}
+    assert ar.execution_options(mode,['/one','/two'])=={'source_runs':['/one','/two']}
     with pytest.raises(lp.PreflightError): ar.execution_options('analysis_plan',no_reuse=True)
-    with pytest.raises(lp.PreflightError): ar.execution_options('analysis_test',['/one'],True)
+    with pytest.raises(lp.PreflightError): ar.execution_options(mode,['/one'],True)
 
 
 def test_failed_native_validation_does_not_certify(case,monkeypatch):
@@ -187,7 +189,9 @@ def test_failed_native_validation_does_not_certify(case,monkeypatch):
         assert not (target/ex.SUMMARY).exists()
 
 
-def test_controller_shell_routes_and_failure():
+@pytest.mark.parametrize("mode",ar.EXECUTABLE_ANALYSIS)
+@pytest.mark.parametrize("route",range(5))
+def test_controller_shell_routes_and_failure(mode,route):
     # Real launcher/controller shell and run snapshot logic; mock helper actions
     # and Nextflow/Slurm at the process boundary. Biological evidence/import
     # is tested independently above with the real helper implementation.
@@ -273,16 +277,19 @@ elif flow=='cohort_functional.nf':
 else: raise AssertionError(flow)''')
         nf.write_text(text)
         helper_log=fixture.base/'helper-log'; env['MOCK_HELPER_LOG']=str(helper_log)
-        base=['bash',str(fixture.here/'run.sh'),'--input',str(fixture.sheet),'--analysis','--execution-test','--reads-root',str(fixture.raw),'--resources',str(resource)]
+        base=['bash',str(fixture.here/'run.sh'),'--input',str(fixture.sheet),'--analysis',*(['--execution-test'] if mode=='analysis_test' else []),'--reads-root',str(fixture.raw),'--resources',str(resource)]
+        marker='ANALYSIS_EXECUTION_TEST' if mode=='analysis_test' else 'ANALYSIS'
         for i,(count,fail,flags) in enumerate([('0','0',[]),('1','0',['--no-reuse']),('1','1',['--reuse-from',str(fixture.base/'explicit')]),('0','2',[]),('0','3',[])]):
+            if i != route: continue
             env.update(MOCK_PENDING=count,MOCK_FAIL_ANALYSIS=fail)
             helper_log.write_text(''); log.write_text('')
             out=subprocess.run(base+flags+['--run-name',f'test{i}'],env=env,text=True,capture_output=True,timeout=180)
             assert (out.returncode==0)==(fail=='0'),out.stdout+'\n'+out.stderr
-            assert ('ANALYSIS_EXECUTION_TEST_SAMPLES_PASSED' in out.stdout)==(fail!='1')
-            assert ('ANALYSIS_EXECUTION_TEST_COHORT_PASSED' in out.stdout)==(fail in ('0','3'))
-            assert ('ANALYSIS_EXECUTION_TEST_CLEANUP_PASSED' in out.stdout)==(fail=='0')
+            assert (f'{marker}_SAMPLES_PASSED' in out.stdout)==(fail!='1')
+            assert (f'{marker}_COHORT_PASSED' in out.stdout)==(fail in ('0','3'))
+            assert (f'{marker}_CLEANUP_PASSED' in out.stdout)==(fail=='0')
             run=next((Path(fixture.env['RUN_ROOT'])/'analysis').glob(f'test{i}_*'))
+            assert sc.json_file(run,'run-identity.json')['mode']==mode
             assert sc.json_file(run,ar.EXECUTION_OPTIONS)=={'source_runs':[] if i==1 else [str(fixture.base/'explicit')] if i==2 else None}
             expected=['startup','site-check','prepare']
             if count=='1': expected+=['check','handoff']+(['certify'] if fail=='0' else [])

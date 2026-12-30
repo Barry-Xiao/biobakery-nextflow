@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Explicit development pilots, full-depth planning and gated execution tests.
+# Explicit development pilots, full-depth planning and analysis.
 set -euo pipefail
 umask 077
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 2; }
@@ -9,7 +9,8 @@ usage() {
     echo 'Or: --input SAMPLE.csv (--preprocessing-pilot | --integrated-pilot) [--outdir DIR] [--run-name NAME] [--reads-root DIR]'
     echo 'Or: --input SAMPLE.csv --analysis --plan-only --resources FILE.json --reads-root DIR [--outdir DIR] [--run-name NAME]'
     echo 'Or: --input SAMPLE.csv --analysis --execution-test --resources FILE.json --reads-root DIR [--reuse-from DIR ... | --no-reuse]'
-    echo 'Use public/synthetic non-sensitive reads for executable development pilots. Production analysis and resume remain gated; execution-test is for non-sensitive data only.'
+    echo 'Or: --input SAMPLE.csv --analysis --resources FILE.json --reads-root DIR [--reuse-from DIR ... | --no-reuse]'
+    echo 'Use public/synthetic non-sensitive reads for development pilots and execution-test. Full-depth analysis results remain preliminary; in-place resume is not supported.'
 }
 if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then usage; exit 0; fi
 sheet=; preflight=0; profiling=0; integration=0; functional=0; preprocessing=0; integrated=0; analysis=0; plan_only=0; execution_test=0; no_reuse=0; reuse_args=(); resources=; run_args=()
@@ -34,14 +35,15 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n $sheet && $((preflight+profiling+preprocessing+integrated+analysis)) == 1 ]] || { usage >&2; fail 'Select exactly one run mode'; }
 if [[ $analysis == 1 ]]; then
-    [[ $((plan_only+execution_test)) == 1 && -n $resources ]] || fail 'Production execution is gated; use --analysis --plan-only or --analysis --execution-test with --resources FILE.json'
+    [[ $((plan_only+execution_test)) -le 1 && -n $resources ]] || fail 'Choose at most one of --plan-only and --execution-test; --resources FILE.json required'
     [[ $no_reuse == 0 || ${#reuse_args[@]} == 0 ]] || fail 'Choose --reuse-from or --no-reuse'
-    [[ $execution_test == 1 || ( $no_reuse == 0 && ${#reuse_args[@]} == 0 ) ]] || fail 'Reuse options require --execution-test'
+    [[ $plan_only == 0 || ( $no_reuse == 0 && ${#reuse_args[@]} == 0 ) ]] || fail 'Reuse options require executable --analysis'
     [[ $resources = /* ]] || resources="$(pwd -L)/$resources"
     if [[ $plan_only == 1 ]]; then
         run_args+=(--analysis-plan)
     else
-        run_args+=(--analysis-test "${reuse_args[@]}")
+        if [[ $execution_test == 1 ]]; then run_args+=(--analysis-test); else run_args+=(--analysis); fi
+        run_args+=("${reuse_args[@]}")
         if [[ $no_reuse == 1 ]]; then run_args+=(--no-reuse); fi
     fi
     run_args+=(--resources "$resources")
@@ -97,7 +99,7 @@ cat "$scratch/nextflow.version.txt" >&2
 apptainer --version >&2
 printf '%s\n' "$plan"
 if [[ $preflight == 1 ]]; then
-    echo 'LAUNCHER_PREFLIGHT_PASSED (no job submitted; no references changed; analysis gated)'
+    echo 'LAUNCHER_PREFLIGHT_PASSED (no job submitted; no references changed)'
     exit 0
 fi
 if [[ $integration == 1 ]]; then run_args+=(--integration-only); fi
@@ -122,7 +124,7 @@ if [[ $plan_only == 1 ]]; then
     else
         echo 'ANALYSIS_PLAN_CONFIGS_DEFERRED (reference not ready; no preparation requested)'
     fi
-    echo 'ANALYSIS_PLAN_ONLY_COMPLETED (no jobs submitted; full-depth execution remains gated)'
+    echo 'ANALYSIS_PLAN_ONLY_COMPLETED (no jobs submitted)'
     exit 0
 fi
 # Do not export temporary preflight directories to the controller; it initializes
@@ -131,7 +133,10 @@ unset TMPDIR TEMP TMP NXF_HOME NXF_TEMP NXF_WORK APPTAINER_CACHEDIR APPTAINER_TM
 job_name=bb_pilot
 if [[ $execution_test == 1 ]]; then
     job_name=bb_execution_test
-    echo 'EXECUTION TEST ONLY: use public/synthetic non-sensitive reads; preliminary cohort only; automatic verified cleanup; production remains gated.'
+    echo 'EXECUTION TEST ONLY: use public/synthetic non-sensitive reads; preliminary cohort only; automatic verified cleanup.'
+elif [[ $analysis == 1 ]]; then
+    job_name=bb_analysis
+    echo 'FULL-DEPTH ANALYSIS: preliminary results; automatic verified cleanup; HUMAnN 3.9 coverage limitation documented.'
 fi
 sbatch --job-name="$job_name" --account="$SLURM_ACCOUNT" --partition="$SLURM_PARTITION" \
     --qos="$SLURM_LONG_QOS" --cpus-per-task="$CONTROLLER_CPUS" --mem="$CONTROLLER_MEM" --time="$CONTROLLER_TIME" \

@@ -1,5 +1,6 @@
 # 009C-4-3 — Automatic cleanup at the controller completion boundary
 
+**010A update:** For the now-enabled production-mode entry point, see `010A-production-benchmark.md`. This document describes the earlier development checkpoint.
 ## Scope
 
 This increment connects the validated 009C-4-2 / 009C-4-2-1 cleanup helper to the existing `--analysis --execution-test` controller. The public/synthetic, non-sensitive data restriction remains; ordinary full-depth production is still gated. Biological processing version 1, manifest schema 2, science, image and reference locks, and operational resource defaults are unchanged. Old runs are not modified. The manual reviewed-plan interface is unchanged.

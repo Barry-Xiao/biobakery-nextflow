@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""009C-2 sample execution-test orchestration (compute node, no cohort release).
+"""Full-depth sample execution orchestration (compute node).
 
 Controller owns the exclusive run lock and calls this after the live mount
 probe. Original raw reads are read only. No recovery, deletion or overwrite.
@@ -30,8 +30,8 @@ def startup(run, here):
     """Read-only checks before opening the controller lock or writing state."""
     db.directory(run)
     identity = ar.verify(run, here)
-    require(identity['mode'] == 'analysis_test', 'Only explicit execution-test snapshots may execute here')
-    for name in (*ar.snapshot_files('analysis_test'), 'run-identity.json', imp.LOCK):
+    require(identity['mode'] in ar.EXECUTABLE_ANALYSIS, 'Only executable analysis snapshots may execute here')
+    for name in (*ar.snapshot_files(identity['mode']), 'run-identity.json', imp.LOCK):
         sc.path_in(run, name)
     roots = imp.managed(run)
     raw = sc.json_file(run, 'input-paths.json')
@@ -40,7 +40,7 @@ def startup(run, here):
     imp.protect([run], roots | current)
     sc.path_in(run, 'provenance', directory=True)
     require(not any((run/'provenance').iterdir()), 'Nonempty startup provenance; recovery is not enabled')
-    allowed = set(ar.snapshot_files('analysis_test')) | {'run-identity.json', imp.LOCK, 'provenance'}
+    allowed = set(ar.snapshot_files(identity['mode'])) | {'run-identity.json', imp.LOCK, 'provenance'}
     for p in run.iterdir():
         if p.name in allowed:
             continue
@@ -53,7 +53,7 @@ def startup(run, here):
 def site_paths(run, here, env):
     """Check effective writable paths before reference initialization or tasks."""
     identity = ar.verify(run, here)
-    require(identity['mode']=='analysis_test', 'Execution-test required')
+    require(identity['mode'] in ar.EXECUTABLE_ANALYSIS, 'Executable analysis required')
     raw = sc.json_file(run, 'input-paths.json')
     _, reads, roots = ar.validate_paths(env, here, run/'samplesheet.csv', str(run.parent), raw['reads_root'], True)
     require(list(map(str,reads))==raw['reads'] and sorted(map(str,roots))==raw['roots'], 'Raw paths changed while queued')
@@ -98,7 +98,7 @@ def exclusive_json(run, name, obj):
 
 def prepare(run, here, env, lock_fd):
     live(run, here, env)
-    require(ar.verify(run, here)['mode'] == 'analysis_test', 'Execution-test required')
+    require(ar.verify(run, here)['mode'] in ar.EXECUTABLE_ANALYSIS, 'Executable analysis required')
     mount = sc.json_file(run, 'mount-probe/reports/mount-probe.json')
     require(mount['status'] == 'passed' and mount['work_writable'] is True, 'Mount probe not passed')
     require(not os.path.lexists(run/PLAN) and not os.path.lexists(run/PENDING), 'Execution already planned; no recovery yet')
@@ -125,7 +125,7 @@ def load(run, here):
     si.keys(data, ('schema_version','run_identity_sha256','snapshot','inputs','reuse_plan','pending_sheet_sha256','execution_sha256'), 'Execution plan')
     require(data['schema_version'] == 1 and data['execution_sha256'] == si.digest({k:v for k,v in data.items() if k!='execution_sha256'}), 'Execution plan checksum mismatch')
     require(db.hash_file(sc.path_in(run, 'run-identity.json')) == data['run_identity_sha256'], 'Run identity changed')
-    require(si.processing_from_snapshot(run, here) == data['snapshot'] and data['snapshot']['source_mode']=='analysis_test', 'Processing snapshot changed')
+    require(si.processing_from_snapshot(run, here) == data['snapshot'] and data['snapshot']['source_mode'] in ar.EXECUTABLE_ANALYSIS, 'Processing snapshot changed')
     raw = sc.json_file(run, 'input-paths.json')['reads_root']
     roots = imp.current_roots(run, data['inputs'], raw)
     plan = data['reuse_plan']

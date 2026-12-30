@@ -19,7 +19,7 @@ import sample_completion as sc
 import sample_import as imp
 
 
-def finalizing(case, monkeypatch):
+def finalizing(case, monkeypatch, mode='analysis_test'):
     # Record scheduler IDs BEFORE the cohort certificate binds the trace rows.
     record = fixture.record_task
     def native_record(run,phase,name,folder):
@@ -30,7 +30,7 @@ def finalizing(case, monkeypatch):
         trace.write_text(lines[0]+'\tnative_id\n'+lines[1]+'\t'+jid+'\n')
         (run/phase/'work/ab/123456abcdef/.exitcode').write_text('0\n')
     monkeypatch.setattr(fixture,'record_task',native_record)
-    run,_,_=fixture.aggregate(case,monkeypatch)
+    run,_,_=fixture.aggregate(case,monkeypatch,mode=mode)
     task=run/'mount-probe/work/ab/123456abcdef'; task.mkdir(parents=True)
     (task/'.exitcode').write_text('0\n'); (task/'.command.sh').write_text('synthetic probe\n')
     (task/'raw-link').symlink_to(case.raw,target_is_directory=True)
@@ -52,8 +52,9 @@ def queue_mock(monkeypatch, answer):
     monkeypatch.setattr(rc.subprocess,'run',run)
 
 
-def test_automatic_cleanup_and_safety(managed_fixture,monkeypatch):
-    c=managed_fixture; run=finalizing(c,monkeypatch)
+@pytest.mark.parametrize('mode',ar.EXECUTABLE_ANALYSIS)
+def test_automatic_cleanup_and_safety(managed_fixture,monkeypatch,mode):
+    c=managed_fixture; run=finalizing(c,monkeypatch,mode)
     before=inventory(c.raw); permanent=inventory(run/'results'); source=inventory(run.parent/'old')
     env={'SLURM_JOB_ID':'99'}
     answer=['99|RUNNING\n101|SUSPENDED\n']; queue_mock(monkeypatch,answer)
@@ -114,11 +115,11 @@ def test_automatic_rejects_missing_cohort(managed_fixture,monkeypatch):
 
 def recovery_target(c,failed):
     target=failed.parent/'recovery'; target.mkdir()
-    for name in ar.snapshot_files('analysis_test'):
+    identity=db.read_json(failed/'run-identity.json')[0]
+    for name in ar.snapshot_files(identity['mode']):
         shutil.copyfile(failed/name,target/name)
     db.atomic_json(target/ar.EXECUTION_OPTIONS,{'source_runs':[str(failed)]})
-    identity=db.read_json(failed/'run-identity.json')[0]
-    identity['files']={name:db.hash_file(target/name) for name in ar.snapshot_files('analysis_test')}
+    identity['files']={name:db.hash_file(target/name) for name in ar.snapshot_files(identity['mode'])}
     db.atomic_json(target/'run-identity.json',identity)
     (target/imp.LOCK).touch(); (target/'provenance').mkdir()
     return target
@@ -197,3 +198,21 @@ def test_scheduler_covers_mixed_and_reference_phases(case,monkeypatch):
     report=rc.scheduler_evidence(run,{'processed':['pe']},{'SLURM_JOB_ID':'99'})
     assert set(report['trace_sha256'])==set(phases)
     assert report['child_job_ids']==[str(i) for i in range(100,107)]
+
+
+def test_cleaned_production_run_can_be_reused(managed_fixture,monkeypatch):
+    c=managed_fixture; old=finalizing(c,monkeypatch,mode='analysis')
+    queue_mock(monkeypatch,['99|RUNNING\n'])
+    with (old/imp.LOCK).open('rb+') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        rc.automatic(old,c.here,{'SLURM_JOB_ID':'99'},inherited_fd=lock.fileno())
+    (old/'controller.exit').write_text('0\n')
+    before=inventory(old); raw=inventory(c.raw)
+    target=recovery_target(c,old)
+    execution_fixture.ready_fixture(old,target,monkeypatch)
+    with (target/imp.LOCK).open('rb+') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        assert ex.prepare(target,c.here,{'RUN_ROOT':str(old.parent.parent)},lock.fileno())==0
+        ex.finish(target,c.here,{'RUN_ROOT':str(old.parent.parent)})
+    assert sc.json_file(target,ex.SUMMARY)['reused']==['pe','se']
+    assert inventory(old)==before and inventory(c.raw)==raw

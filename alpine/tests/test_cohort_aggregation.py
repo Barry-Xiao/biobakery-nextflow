@@ -33,7 +33,7 @@ def complete_accounting(case,names):
         record['accounting_sha256']=db.hash_file(path); db.atomic_json(h,record)
 
 
-def certify_cohort(case,monkeypatch,reuse='all',names=('pe','se')):
+def certify_cohort(case,monkeypatch,reuse='all',names=('pe','se'),mode='analysis_test'):
     for s in names:
         if s not in case.dirs: case.add_sample(s, s.startswith('p'))
     with (case.run/'samplesheet.csv').open('w',newline='') as f:
@@ -57,7 +57,7 @@ def certify_cohort(case,monkeypatch,reuse='all',names=('pe','se')):
     identity['files']={name:db.hash_file(case.run/name) for name in ar.snapshot_files('integrated_pilot')}
     db.atomic_json(case.run/'run-identity.json',identity)
     root, source, run=new_target(case,list(names), [] if reuse=='none' else None,
-        names if reuse=='all' else (names[0],))
+        names if reuse=='all' else (names[0],),mode=mode)
     ready_fixture(source,run,monkeypatch); env={'RUN_ROOT':str(root)}
     with (run/imp.LOCK).open('rb+') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -105,8 +105,8 @@ def record_task(run,phase,name,folder):
     trace.write_text(f'hash\tname\tstatus\texit\nab/123456\t{name}\tCOMPLETED\t0\n')
 
 
-def aggregate(case,monkeypatch,reuse='all',publish=True,names=('pe','se')):
-    run,source,utility,env=certify_cohort(case,monkeypatch,reuse,names)
+def aggregate(case,monkeypatch,reuse='all',publish=True,names=('pe','se'),mode='analysis_test'):
+    run,source,utility,env=certify_cohort(case,monkeypatch,reuse,names,mode)
     before_raw=inventory(case.raw); before_source=inventory(source)
     summary=sc.json_file(run,ex.SUMMARY)
     # Simulate missing historical task caches. Delete synthetic only.
@@ -206,3 +206,12 @@ def test_missing_aggregation_phase_prevents_marker(case,monkeypatch):
     shutil.rmtree(run/ca.STAGE/ca.FUNC) # synthetic only
     with imp.lock(run,True),pytest.raises(ValueError,match='Unexpected cohort staging'): ca.publish(run,case.here,env)
     assert not (run/ca.FINAL).exists()
+
+
+def test_production_five_sample_cohort(case,monkeypatch):
+    names=('pe','se','p2','s2','p3')
+    run,_,summary=aggregate(case,monkeypatch,reuse='none',names=names,mode='analysis')
+    assert summary['processed']==list(names) and not summary['reused']
+    assert ca.verify_final(run)['sample_order']==list(names)
+    assert sc.json_file(run,'run-identity.json')['mode']=='analysis'
+    assert (run/ca.FINAL/ca.FUNC/'merged/ko.cpm.tsv').read_text().splitlines()[0]=='feature\t'+'\t'.join(names)

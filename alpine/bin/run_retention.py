@@ -34,7 +34,7 @@ GROUPS = ('profiling-inputs', ex.STAGED, ca.STAGE, *(p+'/work' for p in PHASES))
 def snapshot(run):
     roots = imp.managed(run)
     identity = sc.json_file(run, 'run-identity.json')
-    require(identity['mode'] == 'analysis_test', 'Only managed analysis execution-test runs are supported')
+    require(identity['mode'] in ar.EXECUTABLE_ANALYSIS, 'Only managed executable analysis runs are supported')
     for name, digest in identity['files'].items():
         require(db.hash_file(sc.path_in(run, name)) == digest, f'Run snapshot changed: {name}')
     # Parse, never execute, historical shell settings. No dependency on live

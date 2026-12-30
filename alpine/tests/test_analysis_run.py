@@ -119,10 +119,25 @@ class PilotTests(unittest.TestCase):
         with self.sheet.open('a') as f: f.write(f'other,mgx,{link},\n')
         with self.assertRaisesRegex(lp.PreflightError,'inode reused'): ar.input_paths(self.sheet,str(self.raw),True)
 
-    def test_launcher_rejects_full_execution_before_any_host_checks(self):
-        out=subprocess.run(['bash',str(BASE/'run.sh'),'--input','fake.csv','--analysis','--resources','fake.json'],text=True,capture_output=True)
-        self.assertEqual(out.returncode,2)
-        self.assertIn('execution is gated',out.stderr)
+    def test_full_depth_execution_snapshot(self):
+        qc=self.base/'qc.sif'; qc.write_bytes(b'qc'); Path(str(qc)+'.sha256').write_text(hashlib.sha256(b'qc').hexdigest()+'  qc.sif\n')
+        self.env['PREPROCESS_SIF']=str(qc)
+        resource=self.base/'resources.json'; shutil.copyfile(BASE/'tests/fixtures/resources.json',resource)
+        for i in range(4):
+            f=self.raw/f'x{i}.fq'; f.write_text('@r\nA\n+\nI\n')
+            with self.sheet.open('a') as out: out.write(f'x{i},mgx,{f},\n')
+        opts=dict(resource_path=str(resource),reads_root=str(self.raw))
+        with self.assertRaisesRegex(lp.PreflightError,'requires --reads-root'): self.create(analysis=True,resource_path=str(resource))
+        with self.assertRaisesRegex(lp.PreflightError,'Conflicting pilot modes'): self.create(analysis=True,analysis_plan=True,**opts)
+        run=self.create(analysis=True,**opts)
+        test=self.create(analysis_test=True,**opts)
+        identity=ar.verify(run,self.here); self.assertEqual(identity['mode'],'analysis')
+        self.assertEqual(identity['files'],ar.verify(test,self.here)['files'])
+        self.assertEqual(ar.lp.check_sheet.validate(run/'samplesheet.csv'),5)
+        self.assertEqual(json.loads((run/ar.EXECUTION_OPTIONS).read_text()),{'source_runs':None})
+        self.assertTrue((run/'controller.lock').is_file())
+        self.assertFalse((run/'controller.started').exists())
+        self.assertFalse(self.m.root.exists())
 
     def test_raw_path_and_symlink_protection(self):
         alias=self.base/'alias'; alias.symlink_to(self.raw,target_is_directory=True)

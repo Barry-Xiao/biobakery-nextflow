@@ -22,7 +22,7 @@ import sample_reuse as sr
 LOCK = 'controller.lock'
 RECEIPT = 'reuse-import.json'
 # Only recognized executable integrated snapshots, never plan-only snapshots.
-MODES = ('integrated_pilot', 'analysis_test')
+MODES = ('integrated_pilot', *ar.EXECUTABLE_ANALYSIS)
 require = si.require
 
 
@@ -238,7 +238,7 @@ def import_plan(plan, inputs, snapshot, here, reads_root, *, target_lock_fd=None
 
     A trusted compute-node caller must first validate live site, mounts, images
     and reference state. Only executable integrated snapshots are accepted;
-    009C-2 wires this into the explicit analysis-test controller.
+    The common executable analysis controller calls this under its lock.
     A failure leaves partial pipeline-owned files for explicit recovery. No
     source or destination data are removed; do not retry over partial outputs.
     """

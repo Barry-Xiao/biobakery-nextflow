@@ -1,5 +1,6 @@
 # 009A-2: full-depth analysis planning and resource configuration
 
+**010A update:** For the now-enabled production-mode entry point, see `010A-production-benchmark.md`. This document describes the earlier development checkpoint.
 This increment is **plan-only**. The same launcher will ultimately run a pilot
 subset or full cohort, using the same biological workflow. The current plan
 cannot be submitted to the controller; the legacy development modes retain

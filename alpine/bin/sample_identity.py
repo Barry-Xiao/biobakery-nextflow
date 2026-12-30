@@ -227,7 +227,7 @@ def code_audit(repo):
 
 
 def processing_from_snapshot(run, here):
-    """Read an existing verified, ready integrated-pilot, plan or analysis-test snapshot.
+    """Read an existing verified, ready integrated-pilot, plan or executable analysis snapshot.
 
     Identity only: a plan cannot be executed or certified as a result. Live
     image/reference checks remain the responsibility of existing preflights.

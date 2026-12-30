@@ -1,5 +1,5 @@
 #!/bin/bash
-# One Slurm controller; explicit gated development pilots only.
+# One Slurm controller; development pilots and full-depth analysis.
 set -euo pipefail
 umask 077
 fail() { echo "ERROR: $*" >&2; exit 2; }
@@ -11,8 +11,8 @@ cd "$run"
 # Check the snapshot and paths before opening writable controller state.
 python3 -s "$here/bin/analysis_run.py" verify --alpine-dir "$here" --run "$run"
 mode=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["mode"])' "$run/run-identity.json")
-[[ $mode != analysis_plan ]] || fail 'Plan-only snapshot cannot execute; full-depth execution is gated'
-if [[ $mode == analysis_test ]]; then
+[[ $mode != analysis_plan ]] || fail 'Plan-only snapshot cannot execute'
+if [[ $mode == analysis_test || $mode == analysis ]]; then
     python3 -s "$here/bin/analysis_execution.py" startup --alpine-dir "$here" --run "$run"
 fi
 [[ ! -L controller.lock ]] || fail 'Linked controller lock'
@@ -34,11 +34,11 @@ type module >/dev/null 2>&1 || fail 'Environment modules unavailable'
 python3 -s "$here/bin/analysis_run.py" verify --alpine-dir "$here" --run "$run"
 source "$run/settings.env"
 mode=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["mode"])' "$run/run-identity.json")
-[[ $mode != analysis_plan ]] || fail 'Plan-only snapshot cannot execute; full-depth execution is gated'
-if [[ $mode == analysis_test ]]; then
+[[ $mode != analysis_plan ]] || fail 'Plan-only snapshot cannot execute'
+if [[ $mode == analysis_test || $mode == analysis ]]; then
     python3 -s "$here/bin/analysis_execution.py" site-check --alpine-dir "$here" --run "$run"
 fi
-if [[ $mode == preprocessing_pilot || $mode == integrated_pilot || $mode == analysis_test ]]; then
+if [[ $mode == preprocessing_pilot || $mode == integrated_pilot || $mode == analysis_test || $mode == analysis ]]; then
     python3 -s "$here/bin/analysis_run.py" qc-image-check --alpine-dir "$here" --run "$run"
 fi
 module purge
@@ -106,7 +106,7 @@ profile=alpine_pilot; params_file=smoke.yaml; analysis_config="$here/conf/pilot.
 if [[ $mode == functional_pilot || $mode == integrated_pilot ]]; then
     profile=alpine_functional_pilot; params_file=functional-pilot.yaml
 fi
-if [[ $mode == analysis_test ]]; then
+if [[ $mode == analysis_test || $mode == analysis ]]; then
     profile=alpine_analysis; params_file=functional-pilot.yaml
     analysis_config="$run/resources-analysis.config"
 fi
@@ -125,8 +125,10 @@ if [[ $mode == integration_only ]]; then
     echo 'LAUNCHER_INTEGRATION_PASSED (no biological profiling; ready reference; read-only mount probe passed)'
     exit 0
 fi
-if [[ $mode == analysis_test ]]; then
-    # 009C-3 controlled public/synthetic execution, not production.
+if [[ $mode == analysis_test || $mode == analysis ]]; then
+    # Common full-depth path for explicit test and production modes.
+    marker=ANALYSIS
+    if [[ $mode == analysis_test ]]; then marker=ANALYSIS_EXECUTION_TEST; fi
     # Pending-only upstream merges stay in staging.
     execution() { python3 -s "$here/bin/analysis_execution.py" "$1" --alpine-dir "$here" --run "$run"; }
     "$NEXTFLOW_BIN" -C "$run/resources-preprocessing.config" config -flat "$repo" > "$run/provenance/preprocessing-config.txt"
@@ -145,7 +147,7 @@ if [[ $mode == analysis_test ]]; then
         execution certify
     fi
     execution finish
-    echo 'ANALYSIS_EXECUTION_TEST_SAMPLES_PASSED (sample certificates; cohort aggregation follows)'
+    echo "${marker}_SAMPLES_PASSED (sample certificates; cohort aggregation follows)"
     cohort() { python3 -s "$here/bin/cohort_aggregation.py" "$1" --alpine-dir "$here" --run "$run"; }
     "$NEXTFLOW_BIN" -C "$run/resources-functional_tables.config" config -flat "$repo" > "$run/provenance/functional-tables-config.txt"
     python3 -s "$here/bin/analysis_run.py" functional-config-check --alpine-dir "$here" --run "$run"
@@ -155,11 +157,11 @@ if [[ $mode == analysis_test ]]; then
     phase cohort-functional -C "$run/resources-functional_tables.config" run "$here/workflows/cohort_functional.nf" \
         --run_dir "$run" --script "$here/bin/cohort_aggregation.py" --utility_dir "$UTILITY_DB" --outdir "$run/cohort-staging"
     cohort publish
-    echo 'ANALYSIS_EXECUTION_TEST_COHORT_PASSED (complete preliminary cohort; production remains gated)'
+    echo "${marker}_COHORT_PASSED (complete preliminary cohort)"
     # Every phase above returned synchronously. Retain the controller lock
     # through verified automatic cleanup; do not synthesize controller.exit.
     if python3 -B -s "$here/bin/run_cleanup.py" --run "$run" --controller-finalize --alpine-dir "$here"; then
-        echo 'ANALYSIS_EXECUTION_TEST_CLEANUP_PASSED'
+        echo "${marker}_CLEANUP_PASSED"
     else
         rc=$?
         echo 'ERROR: Cohort certified but automatic cleanup failed; retain evidence and diagnose before recovery' >&2
