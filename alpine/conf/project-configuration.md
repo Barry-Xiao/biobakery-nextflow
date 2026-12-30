@@ -1,18 +1,38 @@
 # Project configuration (schema 1)
 
-This guide accompanies the copied defaults. 010A-1a creates the scaffold only;
-project-mode runtime validation and release checks are subsequent work. Do not
-interpret a template value as evidence of a validated installation.
+This guide accompanies the copied defaults. 010A-1a creates the scaffold;
+010A-1b adds read-only configuration validation. Launcher/controller integration
+and release-aware installation checks are subsequent work. Do not interpret a
+template value as evidence of a validated installation.
 
 ## Site settings
 
-See the comments beside each setting in `site.env`. Replace every CHANGE_ME
-placeholder before use. Keep paths logical and @-free; no environment-variable
-expansion or shell commands are needed. `RUN_ROOT` will be derived from the
+See the comments beside each setting in `site.env`. Replace the CHANGE_ME
+placeholders relevant to the operation. The file is parsed as literal KEY=value
+assignments, not sourced as shell code. No quoting, export, shell commands,
+variable expansion, unknown or duplicate keys. Blank lines and comments are
+allowed. Keep paths logical and @-free. `RUN_ROOT` will be derived from the
 project. The legacy `QUEUE_SIZE`, `BIND_ROOTS` and per-tool database placeholders
 are deliberately absent; they are not independent project settings. The
 repository's legacy template is separate. Project-mode integration must handle
 any remaining internal consumers before project execution is enabled.
+The configuration loader never reads legacy `alpine/site.env` or takes settings
+from environment variables. The project marker and managed directories must
+exist; project configuration files must be independent regular files, not links.
+
+Validation is operation-specific: sample-sheet generation needs the read root
+and layout; pilot selection needs the read root but not the layout. Database
+status needs only database settings. Container status needs only container
+settings. Preparation requires configured raw paths to protect original reads
+and the relevant Slurm and installation paths; container preparation also
+requires the database path to protect it. Analysis needs raw, database,
+container, scheduler, resource and scientific settings, but does not require
+READ_TYPE for an existing sample sheet. Status and preparation planning are
+read-only here; actual job submission, release-aware verification, sheet
+validation and runtime rechecking are separate work. Missing databases are
+permitted with `auto`; `reuse-only` refuses preparation when planning. A ready
+release can be used read-only. Unknown or corrupt releases are refused by the
+existing database manager.
 
 ## resources.json
 
@@ -41,8 +61,9 @@ CPU/memory/time/concurrency changes are operational, not scientific identity.
 ## preprocessing.json
 
 This file is the executable preprocessing profile, not the scientific design
-record. The validated engine currently requires exact equality to its supported
-profile. The options below describe the defaults, not additional supported
+record. The validated engine currently requires equality to its supported
+profile. The project loader checks strict JSON value and type equality;
+formatting-only JSON changes are allowed. The options below describe the defaults, not additional supported
 alternatives. Keep the entire profile unchanged until new settings are
 explicitly implemented and validated.
 
@@ -65,7 +86,10 @@ explicitly implemented and validated.
 The copied executable profile retains the original upstream parameter keys,
 including historical version labels (`metaphlan_v3`, `humann_v37`); these do
 not select the actual installed software versions. Preserve the pinned profile
-and reference index. Do not add arbitrary CLI switches or change thresholds
+and reference index. For this initial integration, the loader requires the
+exact shipped profiling YAML bytes (including comments and formatting); it
+does not introduce a new host YAML parser or allow additional arguments.
+Do not add arbitrary CLI switches or change thresholds
 until supported by validated configuration integration. The YAML itself documents
 reference choices and the tool options, including identity/coverage percentages,
 relative abundance output, MetaCyc pathways and UniRef90 search. QC runs in the
