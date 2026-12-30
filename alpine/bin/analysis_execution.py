@@ -31,8 +31,11 @@ def startup(run, here):
     db.directory(run)
     identity = ar.verify(run, here)
     require(identity['mode'] in ar.EXECUTABLE_ANALYSIS, 'Only executable analysis snapshots may execute here')
-    for name in (*ar.snapshot_files(identity['mode']), 'run-identity.json', imp.LOCK):
+    for name in (*ar.identity_snapshot_files(identity), 'run-identity.json', imp.LOCK):
         sc.path_in(run, name)
+    if 'project' in identity:
+        import project_runtime as pr
+        pr.verify_context(run,here,identity)
     roots = imp.managed(run)
     raw = sc.json_file(run, 'input-paths.json')
     reads, current = ar.input_paths(run/'samplesheet.csv', raw['reads_root'], full_depth=True)
@@ -40,7 +43,7 @@ def startup(run, here):
     imp.protect([run], roots | current)
     sc.path_in(run, 'provenance', directory=True)
     require(not any((run/'provenance').iterdir()), 'Nonempty startup provenance; recovery is not enabled')
-    allowed = set(ar.snapshot_files(identity['mode'])) | {'run-identity.json', imp.LOCK, 'provenance'}
+    allowed = set(ar.identity_snapshot_files(identity)) | {'run-identity.json', imp.LOCK, 'provenance'}
     for p in run.iterdir():
         if p.name in allowed:
             continue
@@ -54,6 +57,9 @@ def site_paths(run, here, env):
     """Check effective writable paths before reference initialization or tasks."""
     identity = ar.verify(run, here)
     require(identity['mode'] in ar.EXECUTABLE_ANALYSIS, 'Executable analysis required')
+    if 'project' in identity:
+        import project_runtime as pr
+        pr.verify_context(run,here,identity,env)
     raw = sc.json_file(run, 'input-paths.json')
     _, reads, roots = ar.validate_paths(env, here, run/'samplesheet.csv', str(run.parent), raw['reads_root'], True)
     require(list(map(str,reads))==raw['reads'] and sorted(map(str,roots))==raw['roots'], 'Raw paths changed while queued')
@@ -65,7 +71,7 @@ def live(run, here, env):
     site_paths(run, here, env)
     ar.check_qc_image(run, here, env)
     ready = sc.json_file(run, 'ready-status.json')
-    current = lp.inspect_site(env, here, run/'samplesheet.csv')
+    current = ar.inspect_run_site(run, here, env)
     require(current['action'] == 'reuse' and current['reference'] == ready['reference'] and
             current['profile_sif_sha256'] == ready['profile_sif_sha256'],
             'Reference or profiling image changed during execution')

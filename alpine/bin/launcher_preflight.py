@@ -78,10 +78,10 @@ def reference_plan(manager):
     return {'action': action, 'reference': status}
 
 
-def inspect_site(env, here, sheet):
+def inspect_site(env, here, sheet, *, project=False):
     def setting(key):
         value = env.get(key, '')
-        require(bool(value) and 'CHANGE_ME' not in value, f'Configure {key} in alpine/site.env')
+        require(bool(value) and 'CHANGE_ME' not in value, f'Configure {key} in ' + ('project configuration' if project else 'alpine/site.env'))
         return value
 
     require(sys.version_info >= (3, 9), 'Host Python >=3.9 required')
@@ -109,9 +109,10 @@ def inspect_site(env, here, sheet):
             f'QUEUE_SIZE must be <= {MAX_CHILD_JOBS} (Alpine pipeline job ceiling; one controller slot reserved)')
     # Analysis controller resources are not changed/approved by this preflight.
     setting('CONTROLLER_MEM'); setting('CONTROLLER_TIME')
-    for value in setting('BIND_ROOTS').split(','):
-        bind = safe_path(value, 'BIND_ROOTS entry')
-        require(bind.is_dir() and os.access(bind, os.R_OK | os.X_OK), f'Inaccessible bind root: {bind}')
+    if not project:
+        for value in setting('BIND_ROOTS').split(','):
+            bind = safe_path(value, 'BIND_ROOTS entry')
+            require(bind.is_dir() and os.access(bind, os.R_OK | os.X_OK), f'Inaccessible bind root: {bind}')
     require(not overlaps(root, runs) and not overlaps(root, here.parent) and
             not overlaps(root, image) and not overlaps(root, sheet),
             'DB_ROOT must be separate from RUN_ROOT, repository, SIF and sample sheet')
@@ -129,7 +130,7 @@ def inspect_site(env, here, sheet):
                     for parent in (read.parent, read.resolve().parent):
                         require(not overlaps(parent, runs) and not overlaps(parent, root),
                                 f'RUN_ROOT/DB_ROOT overlaps raw input directory: {parent}')
-    manager = db.Manager(root, version)
+    manager = db.Manager(root, version, lock_dir=here/'conf/references') if project else db.Manager(root, version)
     plan = reference_plan(manager)
     # A ready release can live on read-only shared storage; preparation cannot.
     writable_parent(root, 'DB_ROOT', writable=plan['action'] != 'reuse')

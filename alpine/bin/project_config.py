@@ -2,8 +2,8 @@
 """010A-1b: read-only project configuration and operation-specific validation.
 
 Never source shell files, consult alpine/site.env or inherit site settings from
-os.environ. The launcher/controller wiring is a separate increment. A loaded
-configuration is not a certificate that Slurm, containers or databases work.
+os.environ. The project runtime adapter consumes the captured configuration.
+A loaded configuration is not a certificate that Slurm, containers or databases work.
 """
 from dataclasses import dataclass
 import json
@@ -184,7 +184,7 @@ class ProjectConfig:
     raw_root: Optional[Path]
     db_root: Optional[Path]
     images: tuple
-    # Captured once; 010A-1c must snapshot these bytes rather than reread mutable files.
+    # Captured once; the runtime snapshots these bytes, not mutable live files.
     analysis_files: Mapping[str, bytes]
 
     @property

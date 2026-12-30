@@ -1,9 +1,9 @@
 # Project configuration (schema 1)
 
-This guide accompanies the copied defaults. 010A-1a creates the scaffold;
-010A-1b adds read-only configuration validation. Launcher/controller integration
-and release-aware installation checks are subsequent work. Do not interpret a
-template value as evidence of a validated installation.
+This guide accompanies the copied defaults. 010A-1c connects project
+configuration to the existing launcher/controller engine. Live project-mode
+integration validation and release-aware installation checks are still
+pending. Do not interpret a template value as a validated installation.
 
 ## Site settings
 
@@ -11,11 +11,12 @@ See the comments beside each setting in `site.env`. Replace the CHANGE_ME
 placeholders relevant to the operation. The file is parsed as literal KEY=value
 assignments, not sourced as shell code. No quoting, export, shell commands,
 variable expansion, unknown or duplicate keys. Blank lines and comments are
-allowed. Keep paths logical and @-free. `RUN_ROOT` will be derived from the
+allowed. Keep paths logical and @-free. `RUN_ROOT` is derived from the
 project. The legacy `QUEUE_SIZE`, `BIND_ROOTS` and per-tool database placeholders
 are deliberately absent; they are not independent project settings. The
-repository's legacy template is separate. Project-mode integration must handle
-any remaining internal consumers before project execution is enabled.
+repository's legacy template is separate. The adapter derives the internal
+queue setting from the analysis resource configuration, leaves the unused
+legacy bind-roots slot empty, and retains explicit read-only bind planning.
 The configuration loader never reads legacy `alpine/site.env` or takes settings
 from environment variables. The project marker and managed directories must
 exist; project configuration files must be independent regular files, not links.
@@ -27,10 +28,11 @@ settings. Preparation requires configured raw paths to protect original reads
 and the relevant Slurm and installation paths; container preparation also
 requires the database path to protect it. Analysis needs raw, database,
 container, scheduler, resource and scientific settings, but does not require
-READ_TYPE for an existing sample sheet. Status and preparation planning are
-read-only here; actual job submission, release-aware verification, sheet
-validation and runtime rechecking are separate work. Missing databases are
-permitted with `auto`; `reuse-only` refuses preparation when planning. A ready
+READ_TYPE for an existing sample sheet. Project analysis validates a native
+CSV in samplesheets/, creates a run snapshot and uses the existing controller.
+Standalone preparation commands and release-aware verification follow. Missing
+databases are permitted with `auto`; `reuse-only` refuses preparation both at
+submission and after queue waiting. A ready
 release can be used read-only. Unknown or corrupt releases are refused by the
 existing database manager.
 
@@ -104,5 +106,9 @@ The reference lock `alpine/conf/references/v1.yaml` stays in the repository.
 Do not edit or copy it into the project as a user setting. Existing installed
 reference manifests and SIF checksums belong to their installations. Future
 release-specific build definitions and validation records will be versioned
-independently. Project configuration snapshots and verified biological identities
-must be captured per run when the runtime integration is delivered.
+independently. Project configuration snapshots and verified biological identities are
+captured per run. The exact site.env, resources.json and scientific profile
+bytes are recorded in the run identity, alongside the generated internal
+settings, reference lock and sample sheet. Configuration changes affect only
+new submissions. Scientific profile bytes remain part of sample compatibility;
+format-only preprocessing edits can therefore prevent reuse.

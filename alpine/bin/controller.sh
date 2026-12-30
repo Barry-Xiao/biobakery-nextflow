@@ -44,6 +44,8 @@ fi
 module purge
 module load slurm/alpine
 module load "$NEXTFLOW_MODULE"
+# Module defaults must not override project-owned settings.
+if [[ -f $run/project-site.env ]]; then source "$run/settings.env"; fi
 module list > "$run/provenance/modules.txt" 2>&1
 source "$here/bin/runtime_env.sh"
 bb_runtime_env "$run/runtime" || fail 'Unable to establish safe writable runtime directories'
@@ -57,7 +59,11 @@ apptainer --version > "$run/provenance/apptainer.version.txt"
 env | grep -E '^(TMPDIR|TEMP|TMP|NXF_(VER|HOME|TEMP|WORK|APPTAINER_HOME_MOUNT)|APPTAINER_(CACHEDIR|TMPDIR))=' | sort > "$run/provenance/runtime-env.txt"
 export REFERENCE_NORMAL_QOS="$SLURM_QOS" REFERENCE_QOS="$SLURM_LONG_QOS"
 # Recheck actual site and image after queue waiting, not only on submission.
-python3 -s "$here/bin/launcher_preflight.py" --alpine-dir "$here" --input "$run/samplesheet.csv" > "$run/controller-preflight.json"
+if [[ -f $run/project-site.env ]]; then
+    python3 -s "$here/bin/analysis_run.py" project-preflight --alpine-dir "$here" --run "$run" > "$run/controller-preflight.json"
+else
+    python3 -s "$here/bin/launcher_preflight.py" --alpine-dir "$here" --input "$run/samplesheet.csv" > "$run/controller-preflight.json"
+fi
 action=$(python3 - "$run/initial-status.json" "$run/controller-preflight.json" <<'PY'
 import json,sys
 with open(sys.argv[1]) as f: a=json.load(f)

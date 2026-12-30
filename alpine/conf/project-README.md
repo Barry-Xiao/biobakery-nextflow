@@ -17,7 +17,7 @@ Do not put original reads, SIF files or reference database installations in
 this project. Use shared paths accessible from compute nodes. The initializer
 never downloads databases, builds containers or submits jobs.
 
-This is the 010A-1a scaffold with 010A-1b read-only configuration validation.
-Project-mode execution is delivered in subsequent increments. Do not run the legacy launcher against
-these files or copy this site.env to the repository. The public
-`biobakery-alpine` CLI will be provided separately.
+Project-mode submission is wired to the existing engine in 010A-1c, but
+requires integration validation before research-data use. Do not run the
+legacy launcher against these files or copy this site.env to the repository.
+The public `biobakery-alpine` CLI will be provided separately.

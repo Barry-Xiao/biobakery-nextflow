@@ -27,6 +27,7 @@ PROFILES = {'integration_only':'smoke.yaml','profiling_only':'smoke.yaml','funct
 EXECUTABLE_ANALYSIS = ('analysis_test', 'analysis')
 FULL_DEPTH = ('analysis_plan', *EXECUTABLE_ANALYSIS)
 EXECUTION_OPTIONS = 'execution-options.json'
+PROJECT_SITE = 'project-site.env'
 
 def profiles(mode):
     return (PROFILES[mode], 'preprocessing-pilot.json') if mode in ('integrated_pilot', *FULL_DEPTH) else (PROFILES[mode],)
@@ -36,6 +37,16 @@ def snapshot_files(mode):
         import analysis_resources as resources
         return (*FILES, *profiles(mode), *resources.SNAPSHOTS, *((EXECUTION_OPTIONS,) if mode in EXECUTABLE_ANALYSIS else ()))
     return (*FILES, *profiles(mode))
+
+
+def identity_snapshot_files(identity):
+    """Historical snapshots retain their original exact inventory."""
+    names = snapshot_files(identity['mode'])
+    if 'project' in identity:
+        need(identity['mode'] in FULL_DEPTH, 'Project snapshots require full-depth mode')
+        lp.safe_path(identity['project'], 'Recorded project')
+        names = (*names, PROJECT_SITE)
+    return names
 
 
 def need(test, msg):
@@ -138,7 +149,7 @@ def execution_options(mode, sources=None, no_reuse=False):
     return {'source_runs': [] if no_reuse else [str(lp.safe_path(p, 'Previous run')) for p in sources] if sources else None}
 
 
-def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integration_only=False,functional_pilot=False,preprocessing_pilot=False,integrated_pilot=False,analysis_plan=False,resource_path=None,analysis_test=False,reuse_from=None,no_reuse=False,analysis=False):
+def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integration_only=False,functional_pilot=False,preprocessing_pilot=False,integrated_pilot=False,analysis_plan=False,resource_path=None,analysis_test=False,reuse_from=None,no_reuse=False,analysis=False,project_config=None):
     need(sum((integration_only,functional_pilot,preprocessing_pilot,integrated_pilot,analysis_plan,analysis_test,analysis))<=1,'Conflicting pilot modes')
     mode='analysis' if analysis else 'analysis_test' if analysis_test else 'analysis_plan' if analysis_plan else 'integrated_pilot' if integrated_pilot else 'preprocessing_pilot' if preprocessing_pilot else 'functional_pilot' if functional_pilot else 'integration_only' if integration_only else 'profiling_only'
     options=execution_options(mode,reuse_from,no_reuse)
@@ -146,8 +157,18 @@ def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integrat
     parent,reads,raw=validate_paths(env,here,sheet,outdir,reads_root,full_depth)
     for source in options['source_runs'] or []:
         need(not any(overlap(Path(source),p) for p in raw), 'Previous run overlaps raw inputs')
-    need(bool(resource_path)==full_depth, 'Resource file is required for full-depth analysis modes')
-    data=resource_data(env,resource_path) if full_depth else None
+    if project_config is not None:
+        import project_runtime as pr
+        need(full_depth and outdir is None and resource_path is None and not reuse_from,
+             'Project execution derives resources, output and reuse scope')
+        need(env == pr.runtime_settings(project_config.settings, project_config.root,
+                                       project_config.analysis_files['resources.json']) and
+             reads_root == str(project_config.raw_root), 'Inconsistent project configuration')
+        pr.validate_paths(project_config.settings, project_config.root, here, parent)
+        data = pr.resource_values(project_config.analysis_files['resources.json'])
+    else:
+        need(bool(resource_path)==full_depth, 'Resource file is required for full-depth analysis modes')
+        data=resource_data(env,resource_path) if full_depth else None
     here=Path(here); repo=here.parent; sheet=Path(sheet)
     if preprocessing_pilot or integrated_pilot or full_depth:
         initial=initial | qc_image(env,here,parent,raw)
@@ -161,10 +182,18 @@ def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integrat
     need(lp.check_sheet.validate(run/'samplesheet.csv')==initial['sample_count'],'Sample sheet changed during submission')
     need(input_paths(run/'samplesheet.csv',reads_root,full_depth)==(reads,raw),'Input paths changed during submission')
     for profile in profiles(mode):
-        shutil.copyfile(here/'conf'/profile,run/profile)
+        if project_config is None:
+            shutil.copyfile(here/'conf'/profile,run/profile)
+        else:
+            source = {'functional-pilot.yaml':'profiling.yaml',
+                      'preprocessing-pilot.json':'preprocessing.json'}[profile]
+            (run/profile).write_bytes(project_config.analysis_files[source])
     if full_depth:
         import analysis_resources as resources
         resources.snapshot(data,run,here)
+        if project_config is not None:
+            (run/'resources.json').write_bytes(project_config.analysis_files['resources.json'])
+            (run/PROJECT_SITE).write_bytes(project_config.site_bytes)
     if mode in EXECUTABLE_ANALYSIS:
         db.atomic_json(run/EXECUTION_OPTIONS,options)
         (run/'controller.lock').touch(exist_ok=False)
@@ -172,26 +201,49 @@ def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integrat
     (run/'settings.env').write_text(''.join(f'export {k}={shlex.quote(env.get(k,"v1" if k=="DB_VERSION" else ""))}\n' for k in SETTINGS))
     db.atomic_json(run/'input-paths.json',{'reads':[str(p) for p in reads],'roots':sorted(map(str,raw)),'reads_root':reads_root})
     db.atomic_json(run/'initial-status.json',initial)
-    db.atomic_json(run/'run-identity.json',{'commit':commit,'repo':str(repo),'mode':mode,
-        'files':{f:db.hash_file(run/f) for f in snapshot_files(mode)}})
+    identity={'commit':commit,'repo':str(repo),'mode':mode}
+    if project_config is not None:
+        identity['project']=str(project_config.root)
+    identity['files']={f:db.hash_file(run/f) for f in identity_snapshot_files(identity)}
+    db.atomic_json(run/'run-identity.json',identity)
     need(db.hash_file(run/'reference-lock.yaml')==initial['reference']['lock_sha256'],'Lock changed during submission')
     print(run)
+    return run
 
 
 def verify(run,here):
     identity=db.read_json(run/'run-identity.json')[0]
     need(identity['repo']==str(here.parent) and identity['commit']==git_commit(here.parent),'Workflow revision changed; use a fresh run')
-    need(identity['mode'] in PROFILES and set(identity['files'])==set(snapshot_files(identity['mode'])),'Invalid run identity')
+    need(identity['mode'] in PROFILES and set(identity['files'])==set(identity_snapshot_files(identity)),'Invalid run identity')
     for name,sha in identity['files'].items():
+        if 'project' in identity: db.regular(run/name)
         need(db.hash_file(run/name)==sha,f'Run input changed: {name}')
     need(db.hash_file(here/'conf/references/v1.yaml')==db.hash_file(run/'reference-lock.yaml'),'Reference lock changed')
     return identity
 
 
+def inspect_run_site(run,here,env,identity=None):
+    identity = identity or verify(run,here)
+    if 'project' not in identity:
+        return lp.inspect_site(env,here,run/'samplesheet.csv')
+    import project_runtime as pr
+    values = pr.verify_context(run,here,identity,env)
+    status = pr.inspect_site(values,env,here,run/'samplesheet.csv')
+    prior = db.read_json(run/'initial-status.json')[0]
+    need(status['profile_sif_sha256'] == prior['profile_sif_sha256'] and
+         status['reference']['lock_sha256'] == prior['reference']['lock_sha256'],
+         'SIF or reference lock changed after project submission')
+    if prior['reference']['state'] == 'ready':
+        need(status['reference']['state'] == 'ready' and
+             status['reference']['manifest_sha256'] == prior['reference']['manifest_sha256'],
+             'Previously ready reference changed; stop without recovery')
+    return status
+
+
 def ready(run,here,env):
     identity=verify(run,here)
     prior=db.read_json(run/'initial-status.json')[0]
-    status=lp.inspect_site(env,here,run/'samplesheet.csv')
+    status=inspect_run_site(run,here,env,identity)
     need(status['action']=='reuse','Reference release not ready; analysis gated')
     need(status['profile_sif_sha256']==prior['profile_sif_sha256'],'SIF changed after submission')
     old=prior['reference']; new=status['reference']
@@ -199,7 +251,7 @@ def ready(run,here,env):
     if old['state']=='ready':
         need(old['manifest_sha256']==new['manifest_sha256'],'Previously ready release changed; stop')
     release=Path(new['release'])
-    m=db.Manager(Path(env['DB_ROOT']),env['DB_VERSION'])
+    m=db.Manager(Path(env['DB_ROOT']),env['DB_VERSION'],lock_dir=here/'conf/references') if 'project' in identity else db.Manager(Path(env['DB_ROOT']),env['DB_VERSION'])
     with m.guard():
         need(m._inspect()[0]==new,'Reference changed while recording provenance')
         shutil.copyfile(m.manifest,run/'provenance/database-manifest.json')
@@ -255,7 +307,7 @@ def check_config(run,env,qc=False,functional=False):
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=['validate','create','verify','ready','config-check','qc-image-check','qc-config-check','functional-config-check']); p.add_argument('--alpine-dir',required=True); p.add_argument('--input'); p.add_argument('--outdir'); p.add_argument('--run-name'); p.add_argument('--reads-root'); p.add_argument('--run'); p.add_argument('--integration-only',action='store_true'); p.add_argument('--functional-pilot',action='store_true'); p.add_argument('--preprocessing-pilot',action='store_true'); p.add_argument('--integrated-pilot',action='store_true'); p.add_argument('--analysis-plan',action='store_true'); p.add_argument('--resources'); p.add_argument('--analysis-test',action='store_true'); p.add_argument('--analysis',action='store_true'); p.add_argument('--reuse-from',action='append'); p.add_argument('--no-reuse',action='store_true'); a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__); p.add_argument('action',choices=['validate','create','verify','ready','config-check','qc-image-check','qc-config-check','functional-config-check','project-preflight']); p.add_argument('--alpine-dir',required=True); p.add_argument('--input'); p.add_argument('--outdir'); p.add_argument('--run-name'); p.add_argument('--reads-root'); p.add_argument('--run'); p.add_argument('--integration-only',action='store_true'); p.add_argument('--functional-pilot',action='store_true'); p.add_argument('--preprocessing-pilot',action='store_true'); p.add_argument('--integrated-pilot',action='store_true'); p.add_argument('--analysis-plan',action='store_true'); p.add_argument('--resources'); p.add_argument('--analysis-test',action='store_true'); p.add_argument('--analysis',action='store_true'); p.add_argument('--reuse-from',action='append'); p.add_argument('--no-reuse',action='store_true'); a=p.parse_args()
     try:
         here=Path(a.alpine_dir)
         if a.action=='validate':
@@ -270,6 +322,10 @@ def main():
             if a.preprocessing_pilot or a.integrated_pilot or full_depth: qc_image(os.environ,here,parent,raw)
         elif a.action=='create': create(os.environ,here,Path(a.input),json.load(sys.stdin),a.outdir,a.run_name,a.reads_root,a.integration_only,a.functional_pilot,a.preprocessing_pilot,a.integrated_pilot,a.analysis_plan,a.resources,a.analysis_test,a.reuse_from,a.no_reuse,a.analysis)
         elif a.action=='verify': verify(Path(a.run),here)
+        elif a.action=='project-preflight':
+            identity=verify(Path(a.run),here)
+            need('project' in identity, 'Project snapshot required')
+            print(json.dumps(inspect_run_site(Path(a.run),here,os.environ,identity),sort_keys=True,indent=2))
         elif a.action=='ready': ready(Path(a.run),here,os.environ)
         elif a.action=='qc-image-check': check_qc_image(Path(a.run),here,os.environ)
         else: check_config(Path(a.run),os.environ,a.action=='qc-config-check',a.action=='functional-config-check')

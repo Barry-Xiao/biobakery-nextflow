@@ -38,7 +38,7 @@ def managed(run):
     identity, _ = db.read_json(sc.path_in(run, 'run-identity.json'))
     require(identity.get('mode') in MODES, f'Not a managed executable integrated run: {run}')
     files = identity.get('files')
-    require(isinstance(files, dict) and set(files) == set(ar.snapshot_files(identity['mode'])),
+    require(isinstance(files, dict) and set(files) == set(ar.identity_snapshot_files(identity)),
             f'Invalid managed run identity: {run}')
     # Historical inputs may no longer exist. The immutable path inventory still
     # protects the entire old raw root, not merely the files in a certificate.
