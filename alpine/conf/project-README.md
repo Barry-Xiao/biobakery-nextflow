@@ -19,9 +19,9 @@ never downloads databases, builds containers or submits jobs.
 
 ## Commands
 
-Install the CLI once with `python -m pip install -e .` from the software
-repository in a dedicated Python virtual environment. Activate that environment
-when using the project. See `alpine/docs/010A-2-cli.md` for setup. Run these
+Install the CLI once with `uv tool install --editable .` from the software
+repository using a supported Python interpreter, or use editable pip in a
+virtual environment. See `alpine/docs/010A-2-cli.md` for setup. Run these
 from the project directory:
 
 ```bash
@@ -39,7 +39,8 @@ lists its options. `run --plan-only` makes a separate planning snapshot
 without submitting jobs; it is optional. Sample selection does not subsample
 FASTQs. A subsequent full-cohort run may reuse compatible certified samples.
 Missing databases are prepared by the analysis controller when DB_POLICY=auto.
-Standalone database/container preparation commands and release-aware container
+Optional `biobakery-alpine db prepare` submits a reference-only job when
+needed. Standalone container preparation and release-aware container
 verification are pending. Live project-mode biological validation is still
 required before research-data use. Do not copy this site.env into the repository
 or use the legacy launcher to run this project.

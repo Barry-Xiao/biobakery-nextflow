@@ -200,6 +200,7 @@ def parser():
     d = q.add_subparsers(dest='db_command', required=True)
     q = command('status', 'Inspect the managed reference release', parent=d)
     q.add_argument('--full', action='store_true', help='Hash all reference files; run on a compute node')
+    command('prepare', 'Submit reference-only preparation if needed', parent=d)
     q = command('container', 'Software container operations')
     d = q.add_subparsers(dest='container_command', required=True)
     command('status', 'Check installed image checksums (not release-aware validation)', parent=d)
@@ -243,6 +244,8 @@ def main(argv=None, alpine=pi.ALPINE):
             if args.no_reuse:
                 command += ['--no-reuse']
             return subprocess.run(command).returncode
+        if args.command == 'db' and args.db_command == 'prepare':
+            return subprocess.run(['bash', str(alpine/'project_db.sh'), str(root)]).returncode
         operation = {'check': 'analysis', 'db': 'db-status', 'container': 'container-status'}.get(args.command, args.command)
         cfg = pc.load_project(root, operation, alpine)
         if args.command == 'samples':

@@ -187,7 +187,7 @@ class PilotTests(unittest.TestCase):
     def shell_fixture(self,fail_probe=False):
         # The fake sbatch runs the controller synchronously; Nextflow records
         # invocation order and creates synthetic output, never parses DSL.
-        for rel in ('run.sh','bin/controller.sh','bin/runtime_env.sh','bin/analysis_run.py','bin/launcher_preflight.py','bin/check_sheet.py','bin/database_manager.py','bin/analysis_resources.py'):
+        for rel in ('run.sh','bin/controller.sh','bin/reference_phases.sh','bin/runtime_env.sh','bin/analysis_run.py','bin/launcher_preflight.py','bin/check_sheet.py','bin/database_manager.py','bin/analysis_resources.py'):
             dst=self.here/rel; dst.parent.mkdir(exist_ok=True,parents=True); shutil.copy2(BASE/rel,dst)
         subprocess.run(['git','-C',str(self.repo),'add','.'],check=True)
         subprocess.run(['git','-C',str(self.repo),'-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','scripts'],check=True)
