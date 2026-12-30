@@ -1,5 +1,7 @@
 # 009C-4-2: Reviewed, explicit deletion of temporary data
 
+**009C-4-3 update:** This page documents the historical manual interface, which remains available for eligible stopped runs. New execution-test controllers invoke automatic cleanup after cohort publication; see [009C-4-3](009C-4-3-automatic-cleanup.md). Do not manually clean a new run already carrying cleanup receipts.
+
 009C-4-1 live audit and full pytest regression passed by user report. This increment adds a **standalone deletion-enabled helper**, not automatic controller invocation. Production remains gated. First verify the real deletion behavior on the already certified C3 run and a new completed public-data run containing newly processed biology. Do not use older sample-only C2 runs as cleanup targets. No automatic recovery of partially deleted work or in-place Nextflow resume is introduced.
 
 ## Safety and ownership contract

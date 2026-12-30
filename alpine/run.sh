@@ -131,7 +131,7 @@ unset TMPDIR TEMP TMP NXF_HOME NXF_TEMP NXF_WORK APPTAINER_CACHEDIR APPTAINER_TM
 job_name=bb_pilot
 if [[ $execution_test == 1 ]]; then
     job_name=bb_execution_test
-    echo 'EXECUTION TEST ONLY: use public/synthetic non-sensitive reads; no cohort release or recovery.'
+    echo 'EXECUTION TEST ONLY: use public/synthetic non-sensitive reads; preliminary cohort only; automatic verified cleanup; production remains gated.'
 fi
 sbatch --job-name="$job_name" --account="$SLURM_ACCOUNT" --partition="$SLURM_PARTITION" \
     --qos="$SLURM_LONG_QOS" --cpus-per-task="$CONTROLLER_CPUS" --mem="$CONTROLLER_MEM" --time="$CONTROLLER_TIME" \

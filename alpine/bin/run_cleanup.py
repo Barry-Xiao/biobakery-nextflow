@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """009C-4-2: explicit, reviewed cleanup of certified managed runs.
 
-No automatic controller invocation, in-place resume or cleanup of failed runs.
-Run on a compute node after confirming all jobs for this run have stopped.
+Manual cleanup requires stopped jobs. Automatic cleanup runs only in the
+finalizing controller with its inherited lock and verified Slurm child jobs.
+No in-place resume or cleanup of failed runs.
 """
 import argparse
 import csv
@@ -11,9 +12,11 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
+import subprocess
 import shlex
 import stat
 import sys
+import time
 import json
 
 import analysis_execution as ex
@@ -203,12 +206,13 @@ def assert_handoff(run, records, manifest):
             'Unexpected profiling input entries')
 
 
-def prepare(run):
+def prepare(run, *, finalizing=False):
     """Fresh verified plan, under caller's lock; compact public report."""
     require(not sr.exists(run/START) and not sr.exists(run/DONE),
             'Cleanup already started/completed; retain evidence, do not retry automatically')
-    audit = rr.audit(run)
-    require(audit['state']=='cohort_verified', 'Cleanup requires a verified complete cohort and exit 0')
+    audit = rr.audit(run, finalizing=finalizing)
+    expected_state = 'cohort_verified_finalizing' if finalizing else 'cohort_verified'
+    require(audit['state']==expected_state, 'Cleanup requires a verified complete cohort and exit 0 (or locked live finalization)')
     ids, protected = rr.snapshot(run)
     manifest = sc.json_file(run,ca.FINAL/ca.MANIFEST)
     _, _ = rr.sample_states(run,ids,protected,manifest)
@@ -269,7 +273,7 @@ def prepare(run):
     body = {'schema_version':1,'run':str(run),'run_inode':signature(run.stat())[:2],
             'cohort_manifest_sha256':db.hash_file(run/ca.FINAL/ca.MANIFEST),
             'run_identity_sha256':db.hash_file(run/'run-identity.json'),
-            'controller_exit_sha256':db.hash_file(run/'controller.exit'),
+            'controller_exit_sha256':None if finalizing else db.hash_file(run/'controller.exit'),
             'mounts':sorted(str(p) for p in mounts if p==base or base in p.parents),
             'retained_untraced_entries':sorted(retained), 'roots':[]}
     if retained_publications:
@@ -331,33 +335,150 @@ def erase(run, rel, records, original_inode):
         with directory(run,p.parent) as fd: walk(fd,p.name,p)
 
 
+def scheduler_evidence(run, manifest, env):
+    """Check all synchronous phase traces and a live Slurm user queue.
+
+    Slurm native IDs are required for automatic cleanup only. The controller
+    itself must still be in the queue; no scheduler cancellation is performed.
+    A missing/ambiguous ID, unavailable scheduler or active child fails closed.
+    """
+    controller = env.get('SLURM_JOB_ID', '')
+    require(re.fullmatch(r'[1-9][0-9]*', controller) is not None,
+            'Automatic cleanup requires a Slurm controller job ID')
+    phases = ['mount-probe', 'cohort-qc', 'cohort-functional']
+    if manifest['processed']:
+        phases += ['preprocessing', 'analysis']
+    if any(sr.exists(run/p) for p in ('acquisition', 'construction')):
+        phases += ['acquisition', 'construction']
+    children = set(); traces = {}
+    for phase in phases:
+        path = sc.path_in(run, f'{phase}/reports/trace.tsv')
+        before = db.hash_file(path)
+        with path.open(newline='') as f:
+            reader = csv.DictReader(f, delimiter='\t')
+            require({'native_id','status','exit','hash'} <= set(reader.fieldnames or []),
+                    f'Missing scheduler trace fields: {phase}')
+            rows = list(reader)
+        require(rows and all(r['status']=='COMPLETED' and r['exit']=='0' for r in rows),
+                f'Unsuccessful scheduler trace: {phase}')
+        for row in rows:
+            jid = row['native_id']
+            require(re.fullmatch(r'[1-9][0-9]*', jid or '') is not None and jid != controller and jid not in children,
+                    f'Invalid/duplicate child job ID in {phase}: {jid}')
+            children.add(jid)
+        require(db.hash_file(path)==before, f'Scheduler trace changed: {phase}')
+        traces[phase] = before
+    # Include all states (the default omits some nonterminal states). A
+    # COMPLETED record is OK; absent child IDs have left the live scheduler.
+    # Ignore unrelated jobs. Disable SQUEUE_* filters inherited from the user.
+    command = ['squeue','--noheader','--all','--local','--states=all',
+               f'--user={os.geteuid()}','--format=%i|%T']
+    query_env = {k:v for k,v in os.environ.items() if not k.startswith('SQUEUE_')}
+    for attempt in range(3):
+        try:
+            output = subprocess.run(command, check=True, capture_output=True, text=True,
+                                    timeout=30, env=query_env).stdout
+        except subprocess.CalledProcessError as exc:
+            raise ValueError(f'Slurm queue query failed ({exc.returncode}): {(exc.stderr or "").strip()[:1000]}') from exc
+        states = defaultdict(set)
+        for line in output.splitlines():
+            if not line.strip():
+                continue
+            fields = line.strip().split('|')
+            require(len(fields)==2, f'Unexpected squeue output: {line}')
+            token, state = (f.strip() for f in fields)
+            match = re.fullmatch(r'([1-9][0-9]*)(?:[_+].+)?', token)
+            require(match is not None and re.fullmatch(r'[A-Z_]+',state) is not None,
+                    f'Unexpected squeue job identifier/state: {line}')
+            states[match.group(1)].add(state)
+        require(states.get(controller)=={'RUNNING'}, 'Current Slurm controller not found running in live queue')
+        active = {j for j in children if states.get(j,set()) - {'COMPLETED'}}
+        if not active:
+            break
+        # Nextflow may have read .exitcode shortly before Slurm epilogues
+        # finish. A short, bounded drain check is not a scheduler quota poll.
+        if attempt < 2 and all(states[j] <= {'COMPLETING','COMPLETED'} for j in active):
+            time.sleep(5)
+            continue
+        raise ValueError('Child jobs still active or not successful: '+', '.join(sorted(active)))
+    return {'controller_job_id':controller,'child_job_ids':sorted(children,key=int),
+            'trace_sha256':traces,'scheduler_query':command,
+            'child_states':{j:sorted(states.get(j,set())) for j in sorted(children,key=int)}}
+
+
+def execute_plan(run, plan, records, tasks, *, inputs=None):
+    """Shared deletion implementation; caller owns exclusive lock."""
+    expected=plan['plan_sha256']
+    # A durable write-once receipt precedes the first deletion. If any
+    # deletion or final verification fails, leave it and refuse retries.
+    ex.exclusive_json(run,START,{'plan':plan,'tasks':tasks,'status':'started'})
+    # Publications first: retain task source copies until they are removed.
+    order=sorted(records,key=lambda p:('/work/' in p,p))
+    for path in order:
+        erase(run,path,records[path],plan['run_inode'])
+    for path,record in plan.get('retained_publications',{}).items():
+        require(sc.file_record(sc.path_in(run,path))==record, f'Retained publication changed: {path}')
+    final=ca.verify_final(run)
+    require(db.hash_file(run/ca.FINAL/ca.MANIFEST)==plan['cohort_manifest_sha256'], 'Final cohort certificate changed')
+    rr.snapshot(run)
+    if inputs is None:
+        require(db.hash_file(run/'controller.exit')==plan['controller_exit_sha256'], 'Controller exit changed')
+    else:
+        require(not sr.exists(run/'controller.exit'), 'Controller exit appeared during finalization')
+        for record in inputs.values():
+            si.verify_unchanged(record)
+    result={'schema_version':1,'status':'cleanup_complete','run':str(run),'plan_sha256':expected,
+            'removed_roots':order,'certified_samples':final['sample_order'],
+            'cohort_manifest_sha256':plan['cohort_manifest_sha256'],
+            'removed_logical_bytes':sum(x['logical_bytes'] for x in plan['roots']),
+            'removed_allocated_bytes_estimate':sum(x['allocated_bytes_estimate'] for x in plan['roots'])}
+    if plan.get('retained_publications'):
+        result['retained_publications'] = plan['retained_publications']
+    if inputs is not None:
+        result['automatic_controller'] = plan['automatic_controller']
+        result['raw_input_verification'] = 'passed'
+    ex.exclusive_json(run,DONE,result)
+    return result
+
+
 def apply(run, expected, *, jobs_stopped=False):
     require(jobs_stopped,'Explicit confirmation of stopped controller and child jobs required')
     with imp.lock(run,True):
         plan,records,tasks=prepare(run)
         require(plan['plan_sha256']==expected,'Cleanup plan changed; review a new plan')
-        # A durable write-once receipt precedes the first deletion. If any
-        # deletion or final verification fails, leave it and refuse retries.
-        ex.exclusive_json(run,START,{'plan':plan,'tasks':tasks,'status':'started'})
-        # Publications first: retain task source copies until they are removed.
-        order=sorted(records,key=lambda p:('/work/' in p,p))
-        for path in order:
-            erase(run,path,records[path],plan['run_inode'])
-        for path,record in plan.get('retained_publications',{}).items():
-            require(sc.file_record(sc.path_in(run,path))==record, f'Retained publication changed: {path}')
-        final=ca.verify_final(run)
-        require(db.hash_file(run/ca.FINAL/ca.MANIFEST)==plan['cohort_manifest_sha256'], 'Final cohort certificate changed')
-        rr.snapshot(run)
-        require(db.hash_file(run/'controller.exit')==plan['controller_exit_sha256'], 'Controller exit changed')
-        result={'schema_version':1,'status':'cleanup_complete','run':str(run),'plan_sha256':expected,
-                'removed_roots':order,'certified_samples':final['sample_order'],
-                'cohort_manifest_sha256':plan['cohort_manifest_sha256'],
-                'removed_logical_bytes':sum(x['logical_bytes'] for x in plan['roots']),
-                'removed_allocated_bytes_estimate':sum(x['allocated_bytes_estimate'] for x in plan['roots'])}
-        if plan.get('retained_publications'):
-            result['retained_publications'] = plan['retained_publications']
-        ex.exclusive_json(run,DONE,result)
-        return result
+        return execute_plan(run,plan,records,tasks)
+
+
+def automatic(run, here, env, *, inherited_fd=9):
+    """Only the synchronous controller calls this after cohort publish.
+
+    No fabricated exit record and no release/reacquisition of the run lock.
+    The controller EXIT trap records the real exit status after this returns.
+    """
+    with imp.lock(run,True,inherited_fd=inherited_fd):
+        sc.path_in(run,'controller.started')
+        require(not sr.exists(run/'controller.exit'), 'Controller exit already recorded')
+        data,_,_ = ex.load(run,here)
+        plan,records,tasks = prepare(run,finalizing=True)
+        # prepare already fully verified every certified file. Bind this
+        # lightweight re-read to that exact manifest, avoiding another
+        # multi-GB permanent-output hash pass before deletion.
+        manifest,digest = db.read_json(sc.path_in(run,ca.FINAL/ca.MANIFEST))
+        require(digest==plan['cohort_manifest_sha256'], 'Cohort manifest changed during finalization')
+        require(set(data['inputs'])==set(manifest['sample_order']), 'Raw input inventory mismatch')
+        evidence = scheduler_evidence(run,manifest,env)
+        # The trace used for ownership must be the same trace just verified
+        # against the scheduler, including its native IDs.
+        for phase,digest in evidence['trace_sha256'].items():
+            path = sc.path_in(run,f'{phase}/reports/trace.tsv')
+            require(db.hash_file(path)==digest, f'Scheduler trace changed: {phase}')
+            if phase in rr.PHASES:
+                current = task_roots(run,phase)
+                require(current=={p:t for p,t in tasks.items() if p.startswith(phase+'/work/')},
+                        f'Cleanup task ownership changed: {phase}')
+        plan['automatic_controller'] = evidence
+        plan['plan_sha256'] = si.digest({k:v for k,v in plan.items() if k!='plan_sha256'})
+        return execute_plan(run,plan,records,tasks,inputs=data['inputs'])
 
 
 def main():
@@ -366,17 +487,24 @@ def main():
     p.add_argument('--apply',action='store_true')
     p.add_argument('--expect-plan-sha256')
     p.add_argument('--jobs-stopped',action='store_true')
+    p.add_argument('--controller-finalize',action='store_true')
+    p.add_argument('--alpine-dir')
     args=p.parse_args()
     try:
         run=lp.safe_path(args.run,'Run')
-        if args.apply:
+        if args.controller_finalize:
+            require(not args.apply and not args.jobs_stopped and args.expect_plan_sha256 is None, 'Manual options cannot be combined with controller finalization')
+            here=lp.safe_path(args.alpine_dir,'Alpine directory')
+            report=automatic(run,here,os.environ)
+        elif args.apply:
+            require(args.alpine_dir is None, 'Alpine directory is only used for controller finalization')
             si.sha256(args.expect_plan_sha256,'Expected plan SHA256')
             report=apply(run,args.expect_plan_sha256,jobs_stopped=args.jobs_stopped)
         else:
-            require(not args.jobs_stopped and args.expect_plan_sha256 is None,'Apply options require --apply')
+            require(not args.jobs_stopped and args.expect_plan_sha256 is None and args.alpine_dir is None,'Apply options require --apply')
             with imp.lock(run,False): report,_,_=prepare(run)
         print(json.dumps(report,indent=2,sort_keys=True))
-    except (OSError,ValueError,KeyError,TypeError,lp.PreflightError,db.DatabaseError) as exc:
+    except (OSError,ValueError,KeyError,TypeError,lp.PreflightError,db.DatabaseError,subprocess.SubprocessError) as exc:
         print(f'ERROR: {exc}',file=sys.stderr); return 2
     return 0
 

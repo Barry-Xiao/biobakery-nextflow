@@ -1,0 +1,30 @@
+# 009C-4-3 — Automatic cleanup at the controller completion boundary
+
+## Scope
+
+This increment connects the validated 009C-4-2 / 009C-4-2-1 cleanup helper to the existing `--analysis --execution-test` controller. The public/synthetic, non-sensitive data restriction remains; ordinary full-depth production is still gated. Biological processing version 1, manifest schema 2, science, image and reference locks, and operational resource defaults are unchanged. Old runs are not modified. The manual reviewed-plan interface is unchanged.
+
+## Automatic finalization contract
+
+The controller invokes `run_cleanup.py --controller-finalize --alpine-dir ... --run ...` only after successful synchronous Nextflow phases, sample certification and cohort publication. This is an internal controller interface, not a command to run manually. The existing exclusive lock (descriptor 9) remains held across verification, scheduling check, plan creation, deletion and post-verification. No fabricated `controller.exit=0` is written: the controller's existing EXIT trap records the actual final result. The internal retention-audit branch requires `controller.started`, no exit file, and a verified cohort. The public audit and manual cleanup still require a real exit 0 for cleanup eligibility.
+
+Automatic finalization requires native Slurm job IDs in all relevant completed phase traces (including reference preparation phases if present). The resource-generated analysis/QC/functional configs already request `native_id`; explicit trace fields now also include it for the mount probe and reference acquisition/construction. The scheduler check uses `squeue --noheader --all --local --states=all --user=<numeric UID> --format=%i|%T` (official Slurm documentation: https://slurm.schedmd.com/squeue.html). This is a read-only job-state check, not a quota check; the query ignores inherited `SQUEUE_*` filters. The current controller must be RUNNING; each traced child must either be absent from the live scheduler or have only the COMPLETED state. Unknown/duplicate/missing native IDs, inconsistent traces, malformed output, scheduler errors or non-successful child states stop cleanup. A child in COMPLETING may be checked again twice at five-second intervals. No job is cancelled. The command has a 30-second timeout per query. This check does not guarantee the absence of unrelated external writers; it supplements the cooperative lock and existing task ownership checks.
+
+The exact scheduler evidence, trace digests, selected roots and plan digest are recorded in the durable `cleanup-started.json` before deletion. The same validated no-follow descriptor-based deletion path is used as manual cleanup; no additional root is made eligible. Reverify permanent sample and cohort outputs, retained reports, immutable run snapshot and original current-run FASTQ identity (full compressed-byte hashes) before writing `cleanup-complete.json`. Automatic receipt includes `automatic_controller` and `raw_input_verification: passed`; the plan's `controller_exit_sha256` is null because the actual controller has not exited. Task reports/commands and untraced entries remain retained. The additional raw hashing and permanent-output verification require compute-node I/O; allocated bytes remain estimates, not observed quota reclamation.
+
+The final markers are `ANALYSIS_EXECUTION_TEST_COHORT_PASSED` and then `ANALYSIS_EXECUTION_TEST_CLEANUP_PASSED`. A cleanup error returns nonzero from the controller, even if the cohort was already certified; do not infer cleanup success from the cohort marker alone. If failure occurs before `cleanup-started.json`, no deletion was begun. If the started receipt exists without completion, retain everything remaining and diagnose; no blind retry or rollback. The certified cohort, if intact, can still be independently verified and its samples reused. Do not manually change controller.exit, trace files, receipts, or completion markers to authorize deletion.
+
+## Recovery
+
+Recovery continues to use a new managed run, never an in-place resume or cleanup of a failed source. Confirm that the old controller and all old children have stopped before recovery. The existing discovery/import mechanism can use intact sample certificates even if the previous controller failed or cohort aggregation never ran. Explicit `--reuse-from` selects only the specified sources. Missing or incomplete samples are processed anew, not copied as completed results; certified corrupt/conflicting results fail closed. The historical run, its failed-task evidence, and all original raw FASTQs remain untouched. The synthetic tests exercise both a partially certified failed run and a fully sample-certified run that failed before cohort aggregation, using the actual preparation/import library. Live cancellation and in-place partial-task resume are not implemented.
+
+## Validate on Alpine
+
+After applying and committing the patch, pull from the verified @-free repository alias. Run:
+
+```bash
+python3 -m pytest alpine/tests/test_automatic_cleanup.py alpine/tests/test_run_cleanup.py alpine/tests/test_run_retention.py -q
+python3 -m pytest alpine/tests -q
+```
+
+Use a new controlled public-data execution-test run that explicitly imports `demo` from the earlier sample-only 009C2 mixed run, and processes `zymo_A` reads under a new unique test-only sample ID. This tests recovery from a sample-certified checkpoint, actual new PE biological tasks, and automatic cleanup together. It is not an actual cancelled-job test. The original fixture sheet/reads are not modified, and no earlier runs are deleted. See the handoff validation commands. After controller exit, require exit 0, both final markers, the cleanup receipt with raw verification passed, independent `cohort_aggregation.py verify`, matching original raw hashes, retained four workflow reports, and absence of selected roots. On any failure preserve diagnostics; do not run manual cleanup on an incomplete/failed run. Production gate remains until Alpine validation and the explicit benchmark enablement decision.

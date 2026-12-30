@@ -177,8 +177,8 @@ def trace_state(run, phase):
     return 'completed'
 
 
-def audit(run):
-    """Caller holds existing shared controller lock. No changes to filesystem."""
+def audit(run, *, finalizing=False):
+    """Read-only audit. Finalizing is internal to the locked live controller."""
     ids, protected = snapshot(run)
     exit_path = run/'controller.exit'
     code = None
@@ -186,6 +186,9 @@ def audit(run):
         value = sc.path_in(run, 'controller.exit').read_text().strip()
         require(re.fullmatch(r'[0-9]+', value) is not None, 'Invalid controller exit record')
         code = int(value)
+    if finalizing:
+        sc.path_in(run, 'controller.started')
+        require(code is None and not sr.exists(exit_path), 'Controller exit already recorded')
     final = run/ca.FINAL
     marker = final/ca.READY
     if sr.exists(final):
@@ -194,14 +197,15 @@ def audit(run):
     states, certs = sample_states(run, ids, protected, manifest)
     if manifest is not None:
         require(manifest['sample_order'] == ids and all(v == 'certified' for v in states.values()), 'Final cohort sample mismatch')
-        state = 'cohort_verified' if code == 0 else 'cohort_verified_exit_unconfirmed'
+        state = ('cohort_verified_finalizing' if finalizing else
+                 'cohort_verified' if code == 0 else 'cohort_verified_exit_unconfirmed')
     elif all(v == 'certified' for v in states.values()):
         state = 'samples_certified_only'
     else:
         state = 'incomplete'
     # A successful controller and fully verified cohort are prerequisites for
     # even considering deletion. No historical run is upgraded in place.
-    review = state == 'cohort_verified'
+    review = state in ('cohort_verified', 'cohort_verified_finalizing')
     groups = []
     mounts = mount_points()
     for relative in GROUPS:

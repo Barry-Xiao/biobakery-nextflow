@@ -156,6 +156,15 @@ if [[ $mode == analysis_test ]]; then
         --run_dir "$run" --script "$here/bin/cohort_aggregation.py" --utility_dir "$UTILITY_DB" --outdir "$run/cohort-staging"
     cohort publish
     echo 'ANALYSIS_EXECUTION_TEST_COHORT_PASSED (complete preliminary cohort; production remains gated)'
+    # Every phase above returned synchronously. Retain the controller lock
+    # through verified automatic cleanup; do not synthesize controller.exit.
+    if python3 -B -s "$here/bin/run_cleanup.py" --run "$run" --controller-finalize --alpine-dir "$here"; then
+        echo 'ANALYSIS_EXECUTION_TEST_CLEANUP_PASSED'
+    else
+        rc=$?
+        echo 'ERROR: Cohort certified but automatic cleanup failed; retain evidence and diagnose before recovery' >&2
+        exit "$rc"
+    fi
     exit 0
 fi
 [[ $mode == profiling_only || $mode == functional_pilot || $mode == preprocessing_pilot || $mode == integrated_pilot ]] || fail 'Unexpected run mode'
