@@ -19,9 +19,10 @@ never downloads databases, builds containers or submits jobs.
 
 ## Commands
 
-Use the repository's `alpine` directory on your PATH (the verified @-free
-Alpine alias, not a symlink to the command). See `alpine/docs/010A-2-cli.md`
-in the software repository for setup. Run these from the project directory:
+Install the CLI once with `python -m pip install -e .` from the software
+repository in a dedicated Python virtual environment. Activate that environment
+when using the project. See `alpine/docs/010A-2-cli.md` for setup. Run these
+from the project directory:
 
 ```bash
 biobakery-alpine samples

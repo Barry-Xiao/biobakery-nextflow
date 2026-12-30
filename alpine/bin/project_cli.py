@@ -269,4 +269,4 @@ def main(argv=None, alpine=pi.ALPINE):
 
 if __name__ == '__main__':
     os.umask(0o077)
-    sys.exit(main())
+    sys.exit(main(alpine=Path(__file__).absolute().parents[1]))

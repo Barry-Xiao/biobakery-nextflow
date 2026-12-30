@@ -37,3 +37,8 @@ containers/container-lock.*
 
 dxbuild.sh
 dxupload.sh
+
+# Local Python editable installation metadata (not workflow provenance)
+*.egg-info/
+/build/
+/dist/

@@ -2,6 +2,7 @@
 """Project submission adapter used by the public CLI."""
 import argparse
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -30,7 +31,7 @@ def create(project, input_name, *, name=None, plan_only=False, no_reuse=False, a
                      project_config=cfg)
 
 
-def main():
+def main(alpine=pi.ALPINE):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--project',required=True)
     p.add_argument('--input',required=True)
@@ -39,7 +40,7 @@ def main():
     p.add_argument('--no-reuse',action='store_true')
     a=p.parse_args()
     try:
-        create(a.project,a.input,name=a.run_name,plan_only=a.plan_only,no_reuse=a.no_reuse)
+        create(a.project,a.input,name=a.run_name,plan_only=a.plan_only,no_reuse=a.no_reuse,alpine=alpine)
     except db.BusyError as exc:
         print(f'BUSY: {exc}',file=sys.stderr); return 4
     except (lp.PreflightError,db.DatabaseError,OSError,ValueError,KeyError,TypeError,subprocess.CalledProcessError) as exc:
@@ -49,4 +50,4 @@ def main():
 
 if __name__=='__main__':
     os.umask(0o077)
-    sys.exit(main())
+    sys.exit(main(alpine=Path(__file__).absolute().parents[1]))

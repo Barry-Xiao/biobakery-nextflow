@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "biobakery_alpine_build"
+backend-path = ["alpine"]
+
+[project]
+name = "biobakery-alpine"
+version = "0.1.0.dev0"
+description = "Project-oriented command line for the bioBakery Alpine workflow (editable checkout)"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+biobakery-alpine = "biobakery_alpine_entry:main"
+
+[tool.setuptools]
+package-dir = {"" = "alpine"}
+py-modules = ["biobakery_alpine_entry"]
