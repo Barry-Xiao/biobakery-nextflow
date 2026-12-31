@@ -11,10 +11,12 @@
   "evidence": {
     "aligners-before.sha256": "8c8c96ed80df3f2f1ed18ed340b402dcb32f57cfa0819bb7cffa2b39514f73a7",
     "aligners.sha256": "8c8c96ed80df3f2f1ed18ed340b402dcb32f57cfa0819bb7cffa2b39514f73a7",
+    "build.json": "fa0e868c04004140860a0ebc9dc8ddfe6f690327b9d2f25fe76a854f294b4c83",
     "conda-explicit.txt": "e6ce0975df7e54969090b5958ec5057f9569c6db94025a9d863ebfe31634e6f4",
     "diagnostic-pip-freeze.txt": "5fe69a451c3d3d0d07b704c95210e37a34619d3b15fe8959425e287b74710be6",
     "historical.def": "542ecfdd3520bcea83e842541e6f9e102c35e3eba10e6a3f9b87e6009a32dae8",
     "inspect.json": "3918379d61e2c18efa32d9a9cfe7c24b0c75749ac2cbaca94352419759aec517",
+    "managed.def": "0a197f7597c2655d762d9750c0e98909c5be500b461ba78c35bc20e937b625db",
     "pip-freeze.txt": "5fe69a451c3d3d0d07b704c95210e37a34619d3b15fe8959425e287b74710be6",
     "versions.txt": "7b661ce2b5ce3650f1518becab0952fb6ac421ff8b03c28dbf25ea50624ac1dc"
   },
@@ -23,6 +25,8 @@
   "kind": "profiling",
   "platform": "linux-64",
   "records": {
+    "build_definition": "managed.def",
+    "build_plan": "build.json",
     "conda_lock": "conda-explicit.txt",
     "definition": "historical.def",
     "executable_checksums": "aligners.sha256",

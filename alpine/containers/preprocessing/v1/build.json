@@ -1,0 +1,44 @@
+{
+  "allowed_nonzero_version_codes": {
+    "trf": [
+      1
+    ]
+  },
+  "min_build_free_gib": 10,
+  "prefix": "/opt/qc",
+  "reported_version_overrides": {
+    "trf": "4.09"
+  },
+  "resources": {
+    "cpus": 4,
+    "memory_gib": 16,
+    "time_minutes": 240
+  },
+  "schema_version": 1,
+  "test_markers": [
+    "PREPROCESSING_NEXTFLOW_RUNTIME_PASSED",
+    "PREPROCESSING_IMAGE_SELFTEST_PASSED"
+  ],
+  "version_commands": {
+    "bowtie2": [
+      "bowtie2",
+      "--version"
+    ],
+    "fastp": [
+      "fastp",
+      "--version"
+    ],
+    "fastqc": [
+      "fastqc",
+      "--version"
+    ],
+    "multiqc": [
+      "multiqc",
+      "--version"
+    ],
+    "trf": [
+      "trf",
+      "-v"
+    ]
+  }
+}

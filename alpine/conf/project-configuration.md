@@ -2,8 +2,8 @@
 
 This guide accompanies the copied defaults. 010A-1c connects project
 configuration to the existing launcher/controller engine. Live project-mode
-integration validation and independent container provisioning are still
-pending. Approved release image hashes are enforced. Do not interpret a template value as a validated installation.
+integration validation and real fresh container construction are still
+unverified. Approved release image hashes and managed installation evidence are enforced. Do not interpret a template value as a validated installation.
 
 ## Site settings
 
@@ -32,7 +32,7 @@ READ_TYPE for an existing sample sheet. Project analysis validates a native
 CSV in samplesheets/, creates a run snapshot and uses the existing controller.
 The public CLI exposes these operation scopes; see project README and
 `alpine/docs/010A-2-cli.md`. Standalone database preparation is available;
-container preparation is pending. Missing
+container preparation is explicit and independent of sample analysis. Missing
 databases are permitted with `auto`; `reuse-only` refuses preparation both at
 submission and after queue waiting. A ready
 release can be used read-only. Unknown or corrupt releases are refused by the
@@ -112,8 +112,7 @@ container definitions, package locks, approved SIF identities and validation
 records are archived independently in `alpine/containers/{profiling,preprocessing}/v1/`.
 Keep earlier releases immutable; do not approve a newly built image by editing a
 local checksum. Project-mode approval uses the selected release catalog and
-measures actual SIF bytes. The current policy accepts only the previously
-validated image identity in that release. See `alpine/docs/010A-2a-2-container-releases.md`. Project configuration snapshots and verified biological identities are
+measures actual SIF bytes. Original approved SIFs require no local sidecar. Managed builds require their own verified installation manifest, and compute controllers independently rerun release probes once before use. See `alpine/docs/010A-2a-3-container-prepare.md`. Project configuration snapshots and verified biological identities are
 captured per run. The exact site.env, resources.json and scientific profile
 bytes are recorded in the run identity, alongside the generated internal
 settings, reference lock and sample sheet. Configuration changes affect only

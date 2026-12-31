@@ -102,10 +102,17 @@ def pinned(values, key):
     return choice(values, key, (PINNED[key],))
 
 
-def scheduler(values):
+def build_scheduler(values):
+    """A container build needs normal Slurm resources, not Nextflow settings."""
     account = setting(values, 'SLURM_ACCOUNT')
     require(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', account), 'Invalid SLURM_ACCOUNT')
-    for key in ('SLURM_PARTITION', 'SLURM_QOS', 'SLURM_LONG_QOS', 'NEXTFLOW_MODULE', 'NXF_VER'):
+    for key in ('SLURM_PARTITION', 'SLURM_QOS'):
+        pinned(values, key)
+
+
+def scheduler(values):
+    build_scheduler(values)
+    for key in ('SLURM_LONG_QOS', 'NEXTFLOW_MODULE', 'NXF_VER'):
         pinned(values, key)
     binary = setting(values, 'NEXTFLOW_BIN')
     if '/' in binary:
@@ -154,9 +161,9 @@ def database_root(values, root, repo, raw=None):
     return path
 
 
-def image_paths(values, root, repo, raw=None, reference=None, profiling_only=False):
+def image_paths(values, root, repo, raw=None, reference=None, profiling_only=False, prefixes=None):
     images = []
-    for prefix in ('PROFILE',) if profiling_only else ('PROFILE', 'PREPROCESS'):
+    for prefix in (prefixes or (('PROFILE',) if profiling_only else ('PROFILE', 'PREPROCESS'))):
         setting(values, prefix + '_VERSION')
         try:
             cr.selected(repo/'alpine', values, prefix)
@@ -187,6 +194,7 @@ class ProjectConfig:
     raw_root: Optional[Path]
     db_root: Optional[Path]
     images: tuple
+    image_prefixes: tuple
     # Captured once; the runtime snapshots these bytes, not mutable live files.
     analysis_files: Mapping[str, bytes]
 
@@ -218,7 +226,7 @@ class ProjectConfig:
         """Measure installed images against the selected release specifications."""
         require(bool(self.images), 'Operation has no validated container configuration')
         result = {}
-        for prefix, image in zip(cr.KINDS, self.images):
+        for prefix, image in zip(self.image_prefixes, self.images):
             identity = cr.verify(self.alpine, self.settings, prefix, image)
             result[str(image)] = identity[prefix.lower()+'_sif_sha256']
         return result
@@ -248,7 +256,7 @@ def project_structure(project, alpine=pi.ALPINE, *, write_samples=False, write_r
     return root, alpine
 
 
-def load_project(project, operation, alpine=pi.ALPINE):
+def load_project(project, operation, alpine=pi.ALPINE, *, prefixes=None):
     """Load explicit project. No writes, external commands or legacy fallback.
 
     Only relevant settings are required for each operation. Syntax and known
@@ -256,6 +264,9 @@ def load_project(project, operation, alpine=pi.ALPINE):
     call; no preparation authorization survives a future state change.
     """
     require(operation in OPERATIONS, f'Unsupported project operation: {operation}')
+    require(prefixes is None or (operation in ('container-status', 'container-prepare') and
+            prefixes and len(set(prefixes)) == len(prefixes) and set(prefixes) <= set(cr.KINDS)),
+            'Invalid container selection')
     root, alpine = project_structure(project, alpine,
         write_samples=operation in ('samples', 'pilot'),
         write_runs=operation in ('analysis', 'db-prepare', 'container-prepare'))
@@ -271,10 +282,12 @@ def load_project(project, operation, alpine=pi.ALPINE):
         choice(values, 'READ_TYPE', ('paired', 'single'))
     if operation in ('db-status', 'db-prepare', 'analysis', 'container-prepare'):
         reference = database_root(values, root, repo, raw)
-    if operation in ('analysis', 'db-prepare', 'container-prepare'):
+    if operation in ('analysis', 'db-prepare'):
         seconds = scheduler(values)
+    elif operation == 'container-prepare':
+        build_scheduler(values)
     if operation in ('analysis', 'db-prepare', 'container-status', 'container-prepare'):
-        images = image_paths(values, root, repo, raw, reference, profiling_only=operation == 'db-prepare')
+        images = image_paths(values, root, repo, raw, reference, profiling_only=operation == 'db-prepare', prefixes=prefixes)
     if operation == 'analysis':
         for path in images:
             require(path.is_file(),
@@ -293,4 +306,4 @@ def load_project(project, operation, alpine=pi.ALPINE):
         require(files['profiling.yaml'] == (alpine / 'conf/functional-pilot.yaml').read_bytes(),
                 'Unsupported profiling settings; retain the exact validated profile')
     return ProjectConfig(root, alpine, operation, MappingProxyType(values), site,
-                         raw, reference, images, MappingProxyType(files))
+                         raw, reference, images, tuple(prefixes or (('PROFILE',) if operation == 'db-prepare' else cr.KINDS)) if images else (), MappingProxyType(files))

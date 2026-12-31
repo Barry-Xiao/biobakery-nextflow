@@ -10,9 +10,11 @@
   "conda_package_count": 144,
   "embedded_scripts_archived": true,
   "evidence": {
+    "build.json": "fb3258caa3484a3051363bb8486e1c4b24140e14cf7c97c4e4046b630e4e45f4",
     "conda-explicit.txt": "005f1e85709872ea37e0914f05224ed2e9a6096f74587dc6c6c899bd7da0ff75",
     "historical.def": "f55388a3b0a9672ff48425ad54d4d6a26c1106ff43d601ed7ee7dd64211924f8",
     "inspect.json": "9d30c2e03904e303af78e6b653e23bcc855cece8170f0646b0fdd2529fd539a6",
+    "managed.def": "db8b7cfc1b32755b310d41feee44627cd283a02b51b84cd93ee350fe6755d7f7",
     "preprocess_reads.py": "3b421abfaf020fcc8f338e2c7ace4cc9989e6d99887388ac3e304519114396b7",
     "preprocessing_report.py": "0e8df91080ebfa54bab3c6a8314e260b0c5013b3adf31405b6e0ce75d4bd336c",
     "preprocessing_selftest.py": "18987167bb17944101bd90f27f65bb2eec4cd949ad664647d796cfe194aa825e",
@@ -24,6 +26,8 @@
   "kind": "preprocessing",
   "platform": "linux-64",
   "records": {
+    "build_definition": "managed.def",
+    "build_plan": "build.json",
     "conda_lock": "conda-explicit.txt",
     "definition": "historical.def",
     "embedded_scripts": [

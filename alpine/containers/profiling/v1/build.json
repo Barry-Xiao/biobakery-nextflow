@@ -1,0 +1,44 @@
+{
+  "min_build_free_gib": 20,
+  "prefix": "/opt/bb",
+  "resources": {
+    "cpus": 4,
+    "memory_gib": 16,
+    "time_minutes": 240
+  },
+  "schema_version": 1,
+  "test_markers": [
+    "PASS: Bowtie2 and DIAMOND blastp/blastx toy alignments"
+  ],
+  "version_commands": {
+    "bowtie2": [
+      "bowtie2",
+      "--version"
+    ],
+    "diamond": [
+      "diamond",
+      "version"
+    ],
+    "glpk": [
+      "glpsol",
+      "--version"
+    ],
+    "humann": [
+      "humann",
+      "--version"
+    ],
+    "metaphlan": [
+      "metaphlan",
+      "--version"
+    ],
+    "perl": [
+      "perl",
+      "-e",
+      "print $^V, \"\\n\""
+    ],
+    "python": [
+      "python",
+      "--version"
+    ]
+  }
+}

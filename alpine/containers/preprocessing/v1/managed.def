@@ -1,0 +1,61 @@
+Bootstrap: docker
+From: mambaorg/micromamba@sha256:8d0d4cad074afe3ac93b58dce88bd2659153d3fa6de3a6968f501710e8d3c832
+
+# Managed build: exact final package lock; no dependency solve.
+# Separate from the validated /opt/bb profiling image.
+%files
+    preprocess_reads.py /opt/qc-scripts/preprocess_reads.py
+    preprocessing_report.py /opt/qc-scripts/preprocessing_report.py
+    preprocessing_selftest.py /opt/qc-scripts/preprocessing_selftest.py
+    conda-explicit.txt /opt/qc-input-conda-explicit.txt
+
+%post
+    set -eu
+    export MAMBA_ROOT_PREFIX=/opt/micromamba CONDA_PKGS_DIRS=/opt/micromamba/pkgs PYTHONNOUSERSITE=1
+    unset PYTHONPATH PYTHONHOME
+    mkdir -p "$CONDA_PKGS_DIRS/cache"
+    grep -qx '@EXPLICIT' /opt/qc-input-conda-explicit.txt
+    /bin/micromamba --no-rc create -y -p /opt/qc --file /opt/qc-input-conda-explicit.txt
+    /bin/micromamba --no-rc env export -p /opt/qc --explicit > /opt/qc-conda-explicit.txt
+    grep -qx '@EXPLICIT' /opt/qc-conda-explicit.txt
+    export PATH=/opt/qc/bin:/usr/bin:/bin CONDA_PREFIX=/opt/qc
+    (cd /opt/qc/bin; sha256sum fastp bowtie2* trf fastqc multiqc ps) > /opt/qc-tools.sha256
+    cat > /opt/qc/bin/verify-qc <<'VERIFY'
+#!/bin/sh
+set -eu
+for t in python perl fastp bowtie2 bowtie2-build trf fastqc multiqc ps; do
+    test "$(command -v "$t")" = "/opt/qc/bin/$t"
+done
+(cd /opt/qc/bin; sha256sum -c --status /opt/qc-tools.sha256)
+# Nextflow task wrapper needs usable process monitoring, not just bio-tools.
+for t in bash awk sed grep date sort tail head cut tr cat tee mkdir mkfifo touch stat readlink sleep env; do
+    command -v "$t" >/dev/null
+done
+ps --version
+ps -e -o pid= -o ppid= >/dev/null
+ps -p "$$" -o pid=,ppid=,pcpu=,rss=,vsz= >/dev/null
+test -r /proc/stat && test -r /proc/cpuinfo
+printf 'PREPROCESSING_NEXTFLOW_RUNTIME_PASSED\n'
+perl -MConfig -e 'print "$Config{prefix}\n"'
+fastp --version 2>&1 | grep -E '0\.24\.0([^0-9]|$)'
+bowtie2 --version | grep -E 'version 2\.5\.5([^0-9]|$)'
+fastqc --version | grep -E '0\.12\.1([^0-9]|$)'
+multiqc --version | grep -E '1\.27\.1([^0-9]|$)'
+# Bioconda TRF package 4.09.1 may report upstream banner 4.09.
+trf -v 2>&1 | grep -E '4\.09([^0-9]|$)'
+VERIFY
+    chmod 755 /opt/qc/bin/verify-qc
+    /opt/qc/bin/verify-qc
+    /bin/micromamba --no-rc clean --all --yes
+
+%environment
+    export PATH=/opt/qc/bin:/usr/bin:/bin CONDA_PREFIX=/opt/qc PYTHONNOUSERSITE=1
+    unset PYTHONPATH PYTHONHOME
+    export MULTIQC_NO_VERSION_CHECK=1
+
+%test
+    set -eu
+    export PATH=/opt/qc/bin:/usr/bin:/bin CONDA_PREFIX=/opt/qc PYTHONNOUSERSITE=1 MULTIQC_NO_VERSION_CHECK=1
+    unset PYTHONPATH PYTHONHOME
+    /opt/qc/bin/verify-qc
+    /opt/qc/bin/python -s /opt/qc-scripts/preprocessing_selftest.py

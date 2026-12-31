@@ -204,7 +204,10 @@ def parser():
     command('prepare', 'Submit reference-only preparation if needed', parent=d)
     q = command('container', 'Software container operations')
     d = q.add_subparsers(dest='container_command', required=True)
-    command('status', 'Check installed images against approved release identities', parent=d)
+    for name, help_text in [('status', 'Check selected installed images against release identities'),
+                            ('prepare', 'Submit independent builds for missing selected images')]:
+        q = command(name, help_text, parent=d)
+        q.add_argument('--kind', choices=['preprocessing','profiling'], help='Select one kind (default: both)')
     q = command('run', 'Submit full-depth biological analysis through the existing controller')
     q.add_argument('--input', required=True, help='CSV filename in samplesheets/')
     q.add_argument('--name', dest='run_name', help='Run label')
@@ -248,7 +251,12 @@ def main(argv=None, alpine=pi.ALPINE):
         if args.command == 'db' and args.db_command == 'prepare':
             return subprocess.run(['bash', str(alpine/'project_db.sh'), str(root)]).returncode
         operation = {'check': 'analysis', 'db': 'db-status', 'container': 'container-status'}.get(args.command, args.command)
-        cfg = pc.load_project(root, operation, alpine)
+        prefixes = None
+        if args.command == 'container':
+            prefixes = tuple(k for k,v in cr.KINDS.items() if args.kind is None or v == args.kind)
+            if args.container_command == 'prepare':
+                return subprocess.run(['bash', str(alpine/'project_container.sh'), str(root), *prefixes]).returncode
+        cfg = pc.load_project(root, operation, alpine, prefixes=prefixes)
         if args.command == 'samples':
             return samples(cfg, args)
         if args.command == 'pilot':
@@ -259,7 +267,7 @@ def main(argv=None, alpine=pi.ALPINE):
             print(json.dumps(cfg.reference_status(full=args.full), indent=2, sort_keys=True))
             return 0
         if args.command == 'container':
-            rows = cr.status(cfg.alpine, cfg.settings, cfg.images)
+            rows = cr.status(cfg.alpine, cfg.settings, cfg.images, prefixes)
             print(json.dumps({'containers': rows, 'validation': 'approved_image_sha256'}, indent=2))
             return 0 if all(row['state'] == 'ready' for row in rows) else 2
         raise ValueError('Unsupported command')

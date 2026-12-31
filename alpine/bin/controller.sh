@@ -61,6 +61,7 @@ export REFERENCE_NORMAL_QOS="$SLURM_QOS" REFERENCE_QOS="$SLURM_LONG_QOS"
 # Recheck actual site and image after queue waiting, not only on submission.
 if [[ -f $run/project-site.env ]]; then
     python3 -s "$here/bin/analysis_run.py" project-preflight --alpine-dir "$here" --run "$run" > "$run/controller-preflight.json"
+    python3 -s "$here/bin/container_build.py" verify-use "$run" analysis
 else
     python3 -s "$here/bin/launcher_preflight.py" --alpine-dir "$here" --input "$run/samplesheet.csv" > "$run/controller-preflight.json"
 fi

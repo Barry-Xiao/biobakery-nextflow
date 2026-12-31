@@ -41,6 +41,6 @@ FASTQs. A subsequent full-cohort run may reuse compatible certified samples.
 Missing databases are prepared by the analysis controller when DB_POLICY=auto.
 Optional `biobakery-alpine db prepare` submits a reference-only job when
 needed. Container status, check and submission verify the approved release
-image hashes; independent container preparation is still pending. Live project-mode biological validation is still
+image hashes and managed installation evidence. Use `biobakery-alpine container prepare` only if images are missing; `--kind preprocessing` or `--kind profiling` selects one independently. Actual fresh container builds and live project-mode biological validation are still
 required before research-data use. Do not copy this site.env into the repository
 or use the legacy launcher to run this project.

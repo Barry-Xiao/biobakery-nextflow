@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Project-mode container release catalog and image approval.
 
-The committed release is authoritative for approved historical image bytes.
-Legacy .sha256 sidecars are not read here. A different SIF must undergo a
-separate controlled build/validation/approval process, not self-attest by
-writing a checksum. Neither this module nor status builds or writes files.
+The committed release is authoritative for approved historical image bytes
+and the requirements for controlled managed installations. Legacy .sha256
+sidecars are not read here. Managed evidence is checked by the shared
+installation validator; compute controllers independently rerun the probes.
+Neither this module nor status builds or writes files.
 """
 from pathlib import Path
 import os
@@ -12,6 +13,7 @@ import re
 
 import database_manager as db
 import launcher_preflight as lp
+import container_installation as ci
 
 KINDS = {'PROFILE': 'profiling', 'PREPROCESS': 'preprocessing'}
 VERSION = re.compile(r'v[1-9][0-9]*')
@@ -84,16 +86,15 @@ def selected(alpine, values, prefix):
     return record, record_sha
 
 
-def approval(record, record_sha, image, digest):
-    """Approval policy lives here, not in the callers or the checksum format.
-
-    The archived original is approved by the trusted release record. A future
-    managed-installation policy can extend this function with independently
-    validated build evidence. A user-written checksum is never approval.
-    """
+def approval(directory, record, record_sha, image, digest):
+    """One policy for the archived original and controlled managed installations."""
     if digest == record['validated_image_sha256']:
         return {'method': 'archived-original', 'evidence_sha256': record_sha}
-    return None
+    return ci.approval(directory, record, record_sha, image, digest)
+
+
+def release_directory(alpine, record):
+    return Path(alpine)/'containers'/record['kind']/record['version']
 
 
 def image_digest(image):
@@ -105,7 +106,7 @@ def image_digest(image):
 
 def _identity(alpine, values, prefix, image, digest):
     record, record_sha = selected(alpine, values, prefix)
-    evidence = approval(record, record_sha, image, digest)
+    evidence = approval(release_directory(alpine, record), record, record_sha, image, digest)
     lp.require(evidence is not None,
                f'{prefix}_SIF SHA256 mismatch with approved {record["version"]} image; '
                'do not approve an image by changing local checksums or release records.')
@@ -138,10 +139,10 @@ def same_capture(previous, current, prefix):
                for k in (key+'_sif', key+'_sif_sha256', key+'_release_sha256', key+'_approval'))
 
 
-def status(alpine, values, images):
+def status(alpine, values, images, prefixes=None):
     """Report missing, approved or unrecognized SIFs without writing anything."""
     rows = []
-    for prefix, image in zip(KINDS, images):
+    for prefix, image in zip(prefixes or KINDS, images):
         record, record_sha = selected(alpine, values, prefix)
         row = {'kind': KINDS[prefix], 'release': record['version'], 'path': str(image),
                'release_record_sha256': record_sha,
@@ -149,13 +150,17 @@ def status(alpine, values, images):
                'software': record['software'],
                'compatible_reference_versions': record['compatible_reference_versions']}
         if not os.path.lexists(image):
-            row['state'] = 'missing'
+            row['state'] = 'incomplete_installation' if db.present(ci.manifest_path(image)) else 'missing'
         else:
-            digest = image_digest(image)
-            row['image_sha256'] = digest
-            evidence = approval(record, record_sha, image, digest)
-            row['state'] = 'ready' if evidence is not None else 'unrecognized_image'
-            if evidence is not None:
-                row['approval'] = evidence
+            try:
+                digest = image_digest(image)
+                row['image_sha256'] = digest
+                evidence = approval(release_directory(alpine, record), record, record_sha, image, digest)
+                row['state'] = 'ready' if evidence is not None else 'unrecognized_image'
+                if evidence is not None:
+                    row['approval'] = evidence
+            except (lp.PreflightError, db.DatabaseError, OSError, ValueError, KeyError, TypeError) as exc:
+                row['state'] = 'invalid_installation'
+                row['error'] = str(exc)
         rows.append(row)
     return rows

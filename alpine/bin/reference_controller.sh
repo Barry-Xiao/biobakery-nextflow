@@ -35,6 +35,7 @@ command -v sbatch
 grep -Eq 'version 25\.10\.2([[:space:]]|$)' "$run/nextflow.version.txt" || fail 'Unexpected Nextflow version'
 export REFERENCE_NORMAL_QOS="$SLURM_QOS" REFERENCE_QOS="$SLURM_LONG_QOS"
 python3 -s "$here/bin/project_db.py" verify "$run" > "$run/controller-preflight.json"
+python3 -s "$here/bin/container_build.py" verify-use "$run" db
 action=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["action"])' "$run/controller-preflight.json")
 source "$here/bin/reference_phases.sh"
 prepare_reference

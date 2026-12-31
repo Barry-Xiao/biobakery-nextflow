@@ -71,7 +71,7 @@ can be selected independently from their catalog and must declare compatibility
 with the selected database. An eventual database upgrade also requires adapting
 and validating the reference workflows.
 
-## Independent construction (next increment)
+## Independent construction (historical checkpoint)
 
 All requested historical records and embedded scripts have now been collected.
 The archived profiling recipe still needs to be driven by its release-locked
@@ -88,3 +88,6 @@ It needs new verified build provenance, actual package/software checks,
 executable integrity and functional validation before acceptance. Merely
 creating a checksum or self-declared manifest must not approve it. Existing
 SIFs are not rebuilt, overwritten or modified; no database downloads occur.
+
+Update 010A-2a-3 supersedes the original-only approval limitation above; see
+`010A-2a-3-container-prepare.md` for managed builds and independent verification.
