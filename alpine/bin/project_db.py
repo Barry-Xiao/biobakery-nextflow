@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 import analysis_run as ar
+import container_release as cr
 import database_manager as db
 import launcher_preflight as lp
 import project_config as pc
@@ -28,7 +29,7 @@ def inspect(values, root, alpine):
     pc.require(values['DB_POLICY'] != 'reuse-only' or plan['action'] == 'reuse',
                'DB_POLICY=reuse-only requires a ready compatible database; no preparation allowed')
     lp.writable_parent(ref, 'DB_ROOT', writable=plan['action'] != 'reuse')
-    return dict(plan, profile_sif_sha256=lp.image_identity(images[0]))
+    return plan | cr.verify(alpine, values, 'PROFILE', images[0])
 
 
 def settings_text(values):
@@ -82,7 +83,7 @@ def verify(run, alpine=pi.ALPINE):
     pc.require((run/'settings.env').read_text() == settings_text(values), 'Inconsistent saved settings')
     initial = db.read_json(run/'initial-status.json')[0]
     current = inspect(values, root, alpine)
-    pc.require(initial['profile_sif_sha256'] == current['profile_sif_sha256'] and
+    pc.require(cr.same_capture(initial, current, 'PROFILE') and
                initial['reference']['lock_sha256'] == current['reference']['lock_sha256'],
                'Profiling SIF or reference lock changed while queued')
     pc.require(initial['action'] in ('prepare', 'resume_preparation'), 'Invalid initial preparation action')

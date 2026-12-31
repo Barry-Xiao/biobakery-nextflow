@@ -10,7 +10,7 @@ import sys
 import pytest
 import test_analysis_run as engine_fixture
 from test_analysis_run import BUILDER
-from test_project_config import site
+from test_project_config import site, fixture_releases
 import analysis_execution as ex
 import analysis_run as ar
 import database_manager as db
@@ -38,6 +38,7 @@ def engine():
         Path(str(qc)+'.sha256').write_text(hashlib.sha256(b'qc').hexdigest()+'  qc.sif\n')
         site(root, READS_ROOT=case.raw, READ_TYPE='single', DB_ROOT=case.env['DB_ROOT'],
              SLURM_ACCOUNT='test', PROFILE_SIF=case.image, PREPROCESS_SIF=qc)
+        fixture_releases(case.here, case.image, qc)
         shutil.copyfile(case.sheet,root/'samplesheets/cohort.csv')
         # Synthetic repo contains exactly the scripts used by the production path.
         shutil.copytree(BASE/'bin',case.here/'bin',ignore=shutil.ignore_patterns('__pycache__'))

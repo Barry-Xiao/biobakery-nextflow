@@ -1,0 +1,26 @@
+{
+	"data": {
+		"attributes": {
+			"labels": {
+				"distro_id": "debian",
+				"org.label-schema.build-arch": "amd64",
+				"org.label-schema.build-date": "Monday_28_December_2026_23:29:2_MST",
+				"org.label-schema.schema-version": "1.0",
+				"org.label-schema.usage.apptainer.version": "1.5.5-1.el8",
+				"org.label-schema.usage.singularity.deffile.bootstrap": "docker",
+				"org.label-schema.usage.singularity.deffile.from": "mambaorg/micromamba:2.0.5",
+				"org.opencontainers.image.base.digest": "sha256:8d0d4cad074afe3ac93b58dce88bd2659153d3fa6de3a6968f501710e8d3c832",
+				"org.opencontainers.image.base.name": "docker.io/mambaorg/micromamba:2.0.5",
+				"org.opencontainers.image.created": "2025-02-11T03:21:19.148Z",
+				"org.opencontainers.image.description": "Rapid builds of small Conda-based containers using micromamba.",
+				"org.opencontainers.image.licenses": "Apache-2.0",
+				"org.opencontainers.image.revision": "a19699f9bb7fd9ec9759b58f9a89eb1747b89471",
+				"org.opencontainers.image.source": "https://github.com/mamba-org/micromamba-docker",
+				"org.opencontainers.image.title": "micromamba-docker",
+				"org.opencontainers.image.url": "https://github.com/mamba-org/micromamba-docker",
+				"org.opencontainers.image.version": "latest"
+			}
+		}
+	},
+	"type": "container"
+}

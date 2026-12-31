@@ -2,8 +2,8 @@
 
 This guide accompanies the copied defaults. 010A-1c connects project
 configuration to the existing launcher/controller engine. Live project-mode
-integration validation and release-aware installation checks are still
-pending. Do not interpret a template value as a validated installation.
+integration validation and independent container provisioning are still
+pending. Approved release image hashes are enforced. Do not interpret a template value as a validated installation.
 
 ## Site settings
 
@@ -31,8 +31,8 @@ container, scheduler, resource and scientific settings, but does not require
 READ_TYPE for an existing sample sheet. Project analysis validates a native
 CSV in samplesheets/, creates a run snapshot and uses the existing controller.
 The public CLI exposes these operation scopes; see project README and
-`alpine/docs/010A-2-cli.md`. Standalone preparation commands and release-aware
-verification follow. Missing
+`alpine/docs/010A-2-cli.md`. Standalone database preparation is available;
+container preparation is pending. Missing
 databases are permitted with `auto`; `reuse-only` refuses preparation both at
 submission and after queue waiting. A ready
 release can be used read-only. Unknown or corrupt releases are refused by the
@@ -106,9 +106,14 @@ is a design record, not an executable project configuration.
 
 The reference lock `alpine/conf/references/v1.yaml` stays in the repository.
 Do not edit or copy it into the project as a user setting. Existing installed
-reference manifests and SIF checksums belong to their installations. Future
-release-specific build definitions and validation records will be versioned
-independently. Project configuration snapshots and verified biological identities are
+reference manifests belong to their installations. Legacy SIF checksum sidecars
+are not required or read by project-mode verification. Original
+container definitions, package locks, approved SIF identities and validation
+records are archived independently in `alpine/containers/{profiling,preprocessing}/v1/`.
+Keep earlier releases immutable; do not approve a newly built image by editing a
+local checksum. Project-mode approval uses the selected release catalog and
+measures actual SIF bytes. The current policy accepts only the previously
+validated image identity in that release. See `alpine/docs/010A-2a-2-container-releases.md`. Project configuration snapshots and verified biological identities are
 captured per run. The exact site.env, resources.json and scientific profile
 bytes are recorded in the run identity, alongside the generated internal
 settings, reference lock and sample sheet. Configuration changes affect only

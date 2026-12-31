@@ -126,10 +126,13 @@ def validate_paths(env,here,sheet,outdir=None,reads_root=None,full_depth=False):
     return parent,reads,raw
 
 
-def qc_image(env,here,parent,raw):
+def qc_image(env,here,parent,raw,project_values=None):
     image=lp.safe_path(env.get('PREPROCESS_SIF',''),'PREPROCESS_SIF')
     need(not overlap(image,Path(env['PROFILE_SIF'])),'Use a separate QC image, not the profiling SIF')
     need(not any(overlap(image,p) for p in [*raw,parent,Path(env['RUN_ROOT']),Path(env['DB_ROOT']),Path(here).parent]),'QC image overlaps protected run/input/reference path')
+    if project_values is not None:
+        import container_release as cr
+        return cr.verify(here, project_values, 'PREPROCESS', image)
     return {'preprocess_sif':str(image),'preprocess_sif_sha256':lp.image_identity(image)}
 
 
@@ -171,7 +174,13 @@ def create(env,here,sheet,initial,outdir=None,name=None,reads_root=None,integrat
         data=resource_data(env,resource_path) if full_depth else None
     here=Path(here); repo=here.parent; sheet=Path(sheet)
     if preprocessing_pilot or integrated_pilot or full_depth:
-        initial=initial | qc_image(env,here,parent,raw)
+        initial=initial | qc_image(env,here,parent,raw,
+                                   project_values=project_config.settings if project_config is not None else None)
+    if project_config is not None:
+        import container_release as cr
+        # The project preflight measured the profiling image already. Check its
+        # captured release identity without rereading a multi-GB image.
+        cr.verify_capture(here, project_config.settings, 'PROFILE', initial)
     name=name or (mode if full_depth else 'pilot')
     need(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',name) is not None,'Unsafe --run-name')
     commit=git_commit(repo)
@@ -230,7 +239,8 @@ def inspect_run_site(run,here,env,identity=None):
     values = pr.verify_context(run,here,identity,env)
     status = pr.inspect_site(values,env,here,run/'samplesheet.csv')
     prior = db.read_json(run/'initial-status.json')[0]
-    need(status['profile_sif_sha256'] == prior['profile_sif_sha256'] and
+    import container_release as cr
+    need(cr.same_capture(prior, status, 'PROFILE') and
          status['reference']['lock_sha256'] == prior['reference']['lock_sha256'],
          'SIF or reference lock changed after project submission')
     if prior['reference']['state'] == 'ready':
@@ -286,8 +296,13 @@ def ready(run,here,env):
 def check_qc_image(run,here,env):
     initial=db.read_json(run/'initial-status.json')[0]
     paths=db.read_json(run/'input-paths.json')[0]
-    current=qc_image(env,here,run.parent,{Path(p) for p in paths['roots']})
-    need(all(initial.get(k)==v for k,v in current.items()),'QC image changed after submission')
+    identity=db.read_json(run/'run-identity.json')[0]
+    values=None
+    if 'project' in identity:
+        import project_config as pc
+        values=pc.parse_site((run/PROJECT_SITE).read_bytes())
+    current=qc_image(env,here,run.parent,{Path(p) for p in paths['roots']},project_values=values)
+    need(all(initial.get(k)==v for k,v in current.items()),'QC image changed after submission (including release identity)')
 
 
 def check_config(run,env,qc=False,functional=False):

@@ -109,7 +109,7 @@ def test_db_container_status_and_check(layout, capsys):
     assert invoke(layout, 'db', 'status', '--full') == 0
     assert json.loads(capsys.readouterr().out)['state'] == 'missing'
     assert invoke(layout, 'container', 'status') == 0
-    assert json.loads(capsys.readouterr().out)['validation'] == 'checksum_only'
+    assert json.loads(capsys.readouterr().out)['validation'] == 'approved_image_sha256'
     site(root, READ_TYPE='single')
     assert invoke(layout, 'samples') == 0
     assert invoke(layout, 'check', '--input','full_cohort.csv') == 0

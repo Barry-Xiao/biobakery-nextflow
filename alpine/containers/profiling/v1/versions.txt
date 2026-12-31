@@ -1,0 +1,10 @@
+MetaPhlAn version 4.1.1 (11 Mar 2024)
+humann v3.9
+/opt/bb/bin/bowtie2-align-s-v256 version 2.5.5
+64-bit
+Built on runnervmwhx2h
+Sun Oct 25 13:37:24 UTC 2026
+Compiler: gcc version 14.4.0 (conda-forge gcc 14.4.0-7)
+Options: -O3 -funroll-loops -g3 -fvisibility-inlines-hidden -fmessage-length=0 -march=nocona -mtune=haswell -ftree-vectorize -fPIC -fstack-protector-strong -fno-plt -O2 -ffunction-sections -pipe -fno-merge-constants -isystem /opt/bb/include -fdebug-prefix-map=/opt/conda/conda-bld/bowtie2_1792934982853/work=/usr/local/src/conda/bowtie2-2.5.5 -fdebug-prefix-map=/opt/bb=/usr/local/src/conda-prefix -O3 -march=x86-64-v3 -mtune=znver3 -faligned-new -DSSE_AVX2 -DPOPCNT_CAPABILITY
+Sizeof {int, long, long long, void*, size_t, off_t}: {4, 8, 8, 8, 8, 8}
+diamond version 2.2.9

@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import analysis_run as ar
+import container_release as cr
 import database_manager as db
 import generate_samplesheet as gs
 import launcher_preflight as lp
@@ -79,7 +80,7 @@ def check(cfg, args):
         inputs = {'sheet': str(path), 'samples': len(rows), 'compressed_bytes': sum(sizes.values())}
     print(json.dumps({'project': str(cfg.root), 'reference': plan, 'image_sha256': images,
                       'inputs': inputs, 'status': 'configuration_passed'}, indent=2, sort_keys=True))
-    print('PROJECT_CHECK_PASSED (configuration and installation checksums; no jobs submitted)')
+    print('PROJECT_CHECK_PASSED (configuration and approved container identities; no jobs submitted)')
     print('Host modules, Slurm and biological execution are not tested by check; run --plan-only checks the host.')
     return 0
 
@@ -194,7 +195,7 @@ def parser():
     q.add_argument('--seed', type=int, default=42)
     q.add_argument('--depth-csv', help='Optional depth CSV filename in samplesheets/')
     q.add_argument('--metric', choices=['raw_reads', 'raw_bases'], default='raw_reads')
-    q = command('check', 'Read-only configuration, database and container checksum checks')
+    q = command('check', 'Read-only configuration, database and container release checks')
     q.add_argument('--input', help='Also validate a project sample sheet')
     q = command('db', 'Reference database operations (analysis prepares missing databases automatically)')
     d = q.add_subparsers(dest='db_command', required=True)
@@ -203,7 +204,7 @@ def parser():
     command('prepare', 'Submit reference-only preparation if needed', parent=d)
     q = command('container', 'Software container operations')
     d = q.add_subparsers(dest='container_command', required=True)
-    command('status', 'Check installed image checksums (not release-aware validation)', parent=d)
+    command('status', 'Check installed images against approved release identities', parent=d)
     q = command('run', 'Submit full-depth biological analysis through the existing controller')
     q.add_argument('--input', required=True, help='CSV filename in samplesheets/')
     q.add_argument('--name', dest='run_name', help='Run label')
@@ -258,8 +259,9 @@ def main(argv=None, alpine=pi.ALPINE):
             print(json.dumps(cfg.reference_status(full=args.full), indent=2, sort_keys=True))
             return 0
         if args.command == 'container':
-            print(json.dumps({'image_sha256': cfg.verify_images(), 'validation': 'checksum_only'}, indent=2))
-            return 0
+            rows = cr.status(cfg.alpine, cfg.settings, cfg.images)
+            print(json.dumps({'containers': rows, 'validation': 'approved_image_sha256'}, indent=2))
+            return 0 if all(row['state'] == 'ready' for row in rows) else 2
         raise ValueError('Unsupported command')
     except db.BusyError as exc:
         print(f'BUSY: {exc}', file=sys.stderr)

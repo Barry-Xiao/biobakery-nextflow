@@ -78,7 +78,9 @@ def reference_plan(manager):
     return {'action': action, 'reference': status}
 
 
-def inspect_site(env, here, sheet, *, project=False):
+def inspect_site(env, here, sheet, *, project=False, image_validator=None):
+    require(project == (image_validator is not None),
+            'Project preflight requires its release-aware image validator')
     def setting(key):
         value = env.get(key, '')
         require(bool(value) and 'CHANGE_ME' not in value, f'Configure {key} in ' + ('project configuration' if project else 'alpine/site.env'))
@@ -134,9 +136,10 @@ def inspect_site(env, here, sheet, *, project=False):
     plan = reference_plan(manager)
     # A ready release can live on read-only shared storage; preparation cannot.
     writable_parent(root, 'DB_ROOT', writable=plan['action'] != 'reuse')
-    return plan | {'mode': 'preflight_only', 'sample_count': count, 'samplesheet': str(sheet),
-                   'profile_sif': str(image), 'profile_sif_sha256': image_identity(image),
-                   'run_root': str(runs)}
+    identity = (image_validator(image) if project else
+                {'profile_sif': str(image), 'profile_sif_sha256': image_identity(image)})
+    return plan | identity | {'mode': 'preflight_only', 'sample_count': count,
+                              'samplesheet': str(sheet), 'run_root': str(runs)}
 
 
 def main():

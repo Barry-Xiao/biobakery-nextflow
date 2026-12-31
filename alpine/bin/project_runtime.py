@@ -10,6 +10,7 @@ from pathlib import Path
 import shlex
 
 import analysis_resources as resources
+import container_release as cr
 import analysis_run as ar
 import database_manager as db
 import launcher_preflight as lp
@@ -46,7 +47,8 @@ def validate_paths(values, root, here, parent):
 
 def inspect_site(values, env, here, sheet):
     policy = pc.choice(values, 'DB_POLICY', ('auto', 'reuse-only'))
-    plan = lp.inspect_site(env, here, sheet, project=True)
+    plan = lp.inspect_site(env, here, sheet, project=True,
+                           image_validator=lambda image: cr.verify(here, values, 'PROFILE', image))
     ar.need(policy != 'reuse-only' or plan['action'] == 'reuse',
             'DB_POLICY=reuse-only requires a ready compatible database; no preparation allowed')
     return plan

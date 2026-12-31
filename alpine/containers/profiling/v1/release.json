@@ -1,0 +1,53 @@
+{
+  "base_image": {
+    "digest": "sha256:8d0d4cad074afe3ac93b58dce88bd2659153d3fa6de3a6968f501710e8d3c832",
+    "digest_evidence": "Original SIF inspect.json OCI base.digest label; registry retrieval not independently tested.",
+    "tag": "mambaorg/micromamba:2.0.5"
+  },
+  "compatible_reference_versions": [
+    "v1"
+  ],
+  "conda_package_count": 544,
+  "evidence": {
+    "aligners-before.sha256": "8c8c96ed80df3f2f1ed18ed340b402dcb32f57cfa0819bb7cffa2b39514f73a7",
+    "aligners.sha256": "8c8c96ed80df3f2f1ed18ed340b402dcb32f57cfa0819bb7cffa2b39514f73a7",
+    "conda-explicit.txt": "e6ce0975df7e54969090b5958ec5057f9569c6db94025a9d863ebfe31634e6f4",
+    "diagnostic-pip-freeze.txt": "5fe69a451c3d3d0d07b704c95210e37a34619d3b15fe8959425e287b74710be6",
+    "historical.def": "542ecfdd3520bcea83e842541e6f9e102c35e3eba10e6a3f9b87e6009a32dae8",
+    "inspect.json": "3918379d61e2c18efa32d9a9cfe7c24b0c75749ac2cbaca94352419759aec517",
+    "pip-freeze.txt": "5fe69a451c3d3d0d07b704c95210e37a34619d3b15fe8959425e287b74710be6",
+    "versions.txt": "7b661ce2b5ce3650f1518becab0952fb6ac421ff8b03c28dbf25ea50624ac1dc"
+  },
+  "evidence_scope": "Archived original production SIF sidecars; original paths omitted. Existing image validated on Alpine; independently rebuilt images not yet validated. Trailing whitespace in profiling version banner normalized. Original SIF inspection metadata archived from supplied extraction.",
+  "independent_build_validated": false,
+  "kind": "profiling",
+  "platform": "linux-64",
+  "records": {
+    "conda_lock": "conda-explicit.txt",
+    "definition": "historical.def",
+    "executable_checksums": "aligners.sha256",
+    "historical_diagnostic_python_inventory": "diagnostic-pip-freeze.txt",
+    "image_inspection": "inspect.json",
+    "pre_install_executable_checksums": "aligners-before.sha256",
+    "python_inventory": "pip-freeze.txt",
+    "reported_versions": "versions.txt"
+  },
+  "schema_version": 1,
+  "software": {
+    "bowtie2": "2.5.5",
+    "diamond": "2.2.9",
+    "glpk": "5.0",
+    "humann": "3.9",
+    "metaphlan": "4.1.1",
+    "perl": "5.32.1",
+    "python": "3.12.16"
+  },
+  "source": {
+    "filename": "humann-3.9.tar.gz",
+    "sha256": "d018ddbbe45f5e3e11080620b4ae5f1737ba213d2c8cecdc8237859f853b2287",
+    "size_bytes": 107192739,
+    "url": "https://files.pythonhosted.org/packages/b2/8f/0d908a2a43f89f03e4d1f22baf80b77a4bce342b721552737173c4da74cd/humann-3.9.tar.gz"
+  },
+  "validated_image_sha256": "f4a421cbcaf8e1ea5f909350f6aa6ced31714e9e2dabcd80e9480fad1d262243",
+  "version": "v1"
+}

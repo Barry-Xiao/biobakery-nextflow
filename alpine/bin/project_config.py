@@ -16,6 +16,7 @@ from typing import Mapping, Optional
 import analysis_resources as resources
 import analysis_run as ar
 import database_manager as db
+import container_release as cr
 import launcher_preflight as lp
 import preprocess_reads
 import project_init as pi
@@ -29,8 +30,9 @@ KEYS = frozenset({
 })
 OPERATIONS = ('samples', 'pilot', 'db-status', 'db-prepare',
               'container-status', 'container-prepare', 'analysis')
-PINNED = {'DB_VERSION': 'v1', 'PROFILE_VERSION': 'v1',
-          'PREPROCESS_VERSION': 'v1', 'SLURM_PARTITION': 'acpu',
+# DB v1 remains an execution-engine constraint (reference workflows are v1-only).
+# Container versions are discovered from their committed release catalog.
+PINNED = {'DB_VERSION': 'v1', 'SLURM_PARTITION': 'acpu',
           'SLURM_QOS': 'cpu-normal', 'SLURM_LONG_QOS': 'cpu-long',
           'NEXTFLOW_MODULE': 'nextflow/25.10.2', 'NXF_VER': '25.10.2'}
 
@@ -155,19 +157,20 @@ def database_root(values, root, repo, raw=None):
 def image_paths(values, root, repo, raw=None, reference=None, profiling_only=False):
     images = []
     for prefix in ('PROFILE',) if profiling_only else ('PROFILE', 'PREPROCESS'):
-        pinned(values, prefix + '_VERSION')
+        setting(values, prefix + '_VERSION')
+        try:
+            cr.selected(repo/'alpine', values, prefix)
+        except lp.PreflightError as exc:
+            raise ConfigError(str(exc)) from exc
         path = safe_path(setting(values, prefix + '_SIF'), prefix + '_SIF')
         require(path.suffix == '.sif', f'{prefix}_SIF must name a .sif file')
-        sidecar = Path(str(path) + '.sha256')
-        for item in (path, sidecar):
-            for protected in (*project_directories(root), repo, raw, reference, *images):
-                if protected is not None:
-                    separate(item, protected, prefix + '_SIF')
-            if os.path.lexists(item):
-                require(item.is_file(), f'Not a regular container or checksum file: {item}')
-        separate(path, sidecar, prefix + '_SIF')
-        images.extend((path, sidecar))
-    return tuple(images[::2])
+        for protected in (*project_directories(root), repo, raw, reference, *images):
+            if protected is not None:
+                separate(path, protected, prefix + '_SIF')
+        if os.path.lexists(path):
+            require(path.is_file(), f'Not a regular container file: {path}')
+        images.append(path)
+    return tuple(images)
 
 
 def unique_json(content):
@@ -212,9 +215,13 @@ class ProjectConfig:
         return plan
 
     def verify_images(self):
-        """Existing checksum verification, not yet release-aware validation."""
+        """Measure installed images against the selected release specifications."""
         require(bool(self.images), 'Operation has no validated container configuration')
-        return {str(image): lp.image_identity(image) for image in self.images}
+        result = {}
+        for prefix, image in zip(cr.KINDS, self.images):
+            identity = cr.verify(self.alpine, self.settings, prefix, image)
+            result[str(image)] = identity[prefix.lower()+'_sif_sha256']
+        return result
 
 
 def project_structure(project, alpine=pi.ALPINE, *, write_samples=False, write_runs=False):
@@ -270,8 +277,8 @@ def load_project(project, operation, alpine=pi.ALPINE):
         images = image_paths(values, root, repo, raw, reference, profiling_only=operation == 'db-prepare')
     if operation == 'analysis':
         for path in images:
-            require(path.is_file() and Path(str(path) + '.sha256').is_file(),
-                    f'Missing container or checksum sidecar: {path}; prepare containers first')
+            require(path.is_file(),
+                    f'Missing container: {path}; prepare containers first')
         for name in ('resources.json', 'preprocessing.json', 'profiling.yaml'):
             files[name] = config_bytes(root / 'config' / name)
         data = resources.validate(unique_json(files['resources.json']))

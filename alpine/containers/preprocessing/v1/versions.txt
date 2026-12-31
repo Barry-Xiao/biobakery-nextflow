@@ -1,0 +1,8 @@
+ps from procps-ng UNKNOWN
+PREPROCESSING_NEXTFLOW_RUNTIME_PASSED
+.../..
+fastp 0.24.0
+/opt/qc/bin/bowtie2-align-s-v256 version 2.5.5
+FastQC v0.12.1
+multiqc, version 1.27.1
+Tandem Repeats Finder, Version 4.09

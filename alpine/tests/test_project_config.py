@@ -43,6 +43,17 @@ def site(root, **updates):
     return p
 
 
+def fixture_releases(alpine, profile, qc):
+    # Only synthetic checkouts receive synthetic approved image identities.
+    for kind, image in (('profiling', profile), ('preprocessing', qc)):
+        dest = alpine/'containers'/kind/'v1'
+        shutil.copytree(BASE/'containers'/kind/'v1', dest)
+        record = json.loads((dest/'release.json').read_text())
+        record['validated_image_sha256'] = hashlib.sha256(image.read_bytes()).hexdigest()
+        record['evidence_scope'] = 'Synthetic test fixture; not a production release.'
+        (dest/'release.json').write_text(json.dumps(record)+'\n')
+
+
 def configured(layout):
     root, alpine, raw = layout
     parent = root.parent
@@ -53,6 +64,7 @@ def configured(layout):
         p = parent / name
         p.write_bytes(name.encode())
         Path(str(p) + '.sha256').write_text(hashlib.sha256(p.read_bytes()).hexdigest() + '  old-path\n')
+    fixture_releases(alpine, parent/'profile.sif', parent/'qc.sif')
     return root, alpine, raw
 
 

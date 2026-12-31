@@ -1,0 +1,48 @@
+{
+  "base_image": {
+    "digest": "sha256:8d0d4cad074afe3ac93b58dce88bd2659153d3fa6de3a6968f501710e8d3c832",
+    "digest_evidence": "Original SIF inspect.json OCI base.digest label; registry retrieval not independently tested.",
+    "tag": "mambaorg/micromamba:2.0.5"
+  },
+  "compatible_reference_versions": [
+    "v1"
+  ],
+  "conda_package_count": 144,
+  "embedded_scripts_archived": true,
+  "evidence": {
+    "conda-explicit.txt": "005f1e85709872ea37e0914f05224ed2e9a6096f74587dc6c6c899bd7da0ff75",
+    "historical.def": "f55388a3b0a9672ff48425ad54d4d6a26c1106ff43d601ed7ee7dd64211924f8",
+    "inspect.json": "9d30c2e03904e303af78e6b653e23bcc855cece8170f0646b0fdd2529fd539a6",
+    "preprocess_reads.py": "3b421abfaf020fcc8f338e2c7ace4cc9989e6d99887388ac3e304519114396b7",
+    "preprocessing_report.py": "0e8df91080ebfa54bab3c6a8314e260b0c5013b3adf31405b6e0ce75d4bd336c",
+    "preprocessing_selftest.py": "18987167bb17944101bd90f27f65bb2eec4cd949ad664647d796cfe194aa825e",
+    "tools.sha256": "a4aa1cd2de227db62a90d6c12db72e65c97145351288fceebb8e028aa95e059c",
+    "versions.txt": "3357fd00bd319daef8e92b3832e6d423d98adff653ce3543fde060db839e46e3"
+  },
+  "evidence_scope": "Archived original production SIF sidecars; original paths omitted. Existing image validated on Alpine; independently rebuilt images not yet validated. Original SIF inspection metadata and exact embedded scripts archived from supplied extraction.",
+  "independent_build_validated": false,
+  "kind": "preprocessing",
+  "platform": "linux-64",
+  "records": {
+    "conda_lock": "conda-explicit.txt",
+    "definition": "historical.def",
+    "embedded_scripts": [
+      "preprocess_reads.py",
+      "preprocessing_report.py",
+      "preprocessing_selftest.py"
+    ],
+    "executable_checksums": "tools.sha256",
+    "image_inspection": "inspect.json",
+    "reported_versions": "versions.txt"
+  },
+  "schema_version": 1,
+  "software": {
+    "bowtie2": "2.5.5",
+    "fastp": "0.24.0",
+    "fastqc": "0.12.1",
+    "multiqc": "1.27.1",
+    "trf": "4.09.1"
+  },
+  "validated_image_sha256": "4742f89cd9405f963e9fa6193e9bbbb47cc344871ac06c9738ea37320f0c11ef",
+  "version": "v1"
+}
